@@ -360,6 +360,18 @@ the weights behind the tag ever change, Cyberbrain refuses them instead of mixin
 vectors into the index. The request goes through the same register and audit log as every
 inference call, and if Ollama does not answer, search falls back to lexical and says so.
 
+LM Studio, llama.cpp (`llama-server --embeddings`) and vLLM work the same way through their
+OpenAI-compatible `/v1/embeddings`. They do not name the weights they serve, so a fingerprint
+takes the digest's place: the hash of the vector the server returns for a fixed sentence.
+
+```console
+$ cyberbrain fingerprint-embedding --base-url http://127.0.0.1:1234/v1 --model <name>
+```
+
+asks three times and prints the `[embedding]` section only if all three answers agreed. A
+llama.cpp server with several parallel slots does not answer the same twice under load; start
+it with `-np 1 --no-cont-batching` ([SPEC §6.7](docs/SPEC.md) has the measurements).
+
 ## Built for the EU, switchable off
 
 <picture>

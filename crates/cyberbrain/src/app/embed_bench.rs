@@ -311,6 +311,7 @@ impl App {
             batch: 32,
             timeout: Duration::from_secs(300),
             keep_alive: "1m".into(),
+            api: cyberbrain_llm::EmbedApi::Ollama,
             allow_public_endpoint: self.config.inference.allow_public_endpoint,
             allow_overlay_network: self.config.inference.allow_overlay_network,
             profile_id: format!("bench-{model}"),
@@ -440,7 +441,7 @@ impl App {
         if c.backend == "model2vec" {
             let already = current
                 .as_deref()
-                .is_some_and(|p| !p.starts_with("ollama-"));
+                .is_some_and(|p| !p.starts_with("ollama-") && !p.starts_with("openai-"));
             report.recommendation = Some(Recommendation {
                 model: c.model.clone(),
                 why: "the only candidate that fits this machine's budget".into(),
@@ -500,5 +501,104 @@ impl App {
                 c.model
             ));
         }
+    }
+}
+
+/// What `fingerprint-embedding` found: one fingerprint per run, and the table to paste when
+/// they all agree.
+#[derive(Debug, Clone, Serialize)]
+pub struct FingerprintReport {
+    pub base_url: String,
+    pub model: String,
+    pub dim: Option<usize>,
+    pub runs: Vec<String>,
+    /// `None` when the runs disagreed: a server that does not answer the same twice cannot be
+    /// pinned, and printing one of its answers would make every later check a coin toss.
+    pub fingerprint: Option<String>,
+    pub config: Option<String>,
+}
+
+impl App {
+    /// Ask the OpenAI-compatible server for the probe vector `runs` times (SPEC §6.7). Each run
+    /// is one audited request through the same address rules the embedder keeps.
+    pub fn fingerprint_embedding(
+        &self,
+        base_url: Option<String>,
+        model: Option<String>,
+        runs: usize,
+    ) -> Result<FingerprintReport> {
+        let table = self.config.embedding.openai.clone().unwrap_or_default();
+        let base_url = base_url.unwrap_or_else(|| table.base_url.clone());
+        let model = model.unwrap_or_else(|| table.model.clone());
+        if base_url.trim().is_empty() || model.trim().is_empty() {
+            return Err(Error::Config(
+                "fingerprint-embedding needs a server and a model: --base-url and --model, or \
+                 base_url and model under [embedding.openai]"
+                    .into(),
+            ));
+        }
+        let api_key = match table.api_key_env.as_str() {
+            "" => None,
+            name => Some(std::env::var(name).map_err(|_| {
+                Error::Config(format!(
+                    "embedding.openai.api_key_env names {name}, which is not set"
+                ))
+            })?),
+        };
+        let cfg = OllamaEmbedConfig {
+            base_url: base_url.clone(),
+            model: model.clone(),
+            digest: String::new(),
+            // Unknown until the server answers; 0 lets the probe through unchecked.
+            dim: 0,
+            query_prefix: String::new(),
+            document_prefix: String::new(),
+            num_ctx: 0,
+            batch: 1,
+            timeout: Duration::from_millis(table.timeout_ms.max(1)),
+            keep_alive: String::new(),
+            api: cyberbrain_llm::EmbedApi::OpenAi { api_key },
+            allow_public_endpoint: self.config.inference.allow_public_endpoint,
+            allow_overlay_network: self.config.inference.allow_overlay_network,
+            profile_id: String::new(),
+        };
+        let audit: Arc<dyn cyberbrain_llm::AuditSink> = Arc::new(self.policy.audit().clone());
+        let embedder = OllamaEmbedder::new(cfg, audit, self.gate.clone())?;
+        let mut dim = None;
+        let mut seen = Vec::new();
+        for _ in 0..runs.max(1) {
+            let v = embedder.probe()?;
+            if dim.is_some_and(|d| d != v.len()) {
+                return Err(Error::Embed(format!(
+                    "{base_url} answered with {} and then {} dimensions for the same text",
+                    dim.unwrap_or(0),
+                    v.len()
+                )));
+            }
+            dim = Some(v.len());
+            seen.push(cyberbrain_llm::embed::fingerprint(&v));
+        }
+        let agreed = seen
+            .windows(2)
+            .all(|w| w[0] == w[1])
+            .then(|| seen[0].clone());
+        let config = agreed.as_ref().map(|fp| {
+            format!(
+                "[embedding]\nbackend = \"openai\"\n\n[embedding.openai]\nbase_url = {base_url:?}\n\
+                 model = {model:?}\ndim = {}\nfingerprint = {fp:?}\n\
+                 # The model's own prompts, if it has any (EmbeddingGemma below):\n\
+                 # query_prefix = \"task: search result | query: \"\n\
+                 # document_prefix = \"title: none | text: \"",
+                dim.unwrap_or(0)
+            )
+        });
+        Ok(FingerprintReport {
+            base_url,
+            model,
+            dim,
+            runs: seen,
+            fingerprint: agreed,
+            config,
+        })
     }
 }

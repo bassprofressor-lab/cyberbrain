@@ -416,6 +416,19 @@ index, 0.10.3 and older refuse it (see 0.10.5, "Index schema v7").
 
 ### Added
 
+- **Embeddings from any OpenAI-compatible server.** `[embedding] backend = "openai"` with an
+  `[embedding.openai]` table takes vectors from `POST /v1/embeddings` on LM Studio, llama.cpp,
+  vLLM or Ollama's `/v1`, under the rules the Ollama backend keeps: loopback or private
+  addresses only, pinned, no proxy, no redirect, every request audited, a server that is down
+  leaves recall lexical with a caveat. These servers do not name their weights, so a
+  fingerprint pins them instead: the hash of the vector for a fixed sentence, rounded to three
+  decimals. A different fingerprint or dimension is refused, never mixed into the index.
+  `cyberbrain fingerprint-embedding` computes it, asking several times and printing it only when
+  the answers agree. Measured on embeddinggemma behind Ollama `/v1`: the same vectors and the
+  same ranking as the Ollama backend. llama.cpp needs `-np 1 --no-cont-batching`, or its
+  answers drift under load and the check fails (SPEC §6.7). A key for vLLM goes in an
+  environment variable that `api_key_env` names; the file never holds it.
+
 - **Searches by a limited client are in the audit log.** Every `recall` and `recall_id` of a
   client that `[clients]` limits to bereiche leaves a `search.access` row, chained like every other
   and signed where the store has an audit key: who, which tool,

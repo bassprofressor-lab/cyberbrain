@@ -61,6 +61,6 @@ pub use backend::{Backend, Probe};
 pub use client::{LlmClient, LlmConfig};
 pub use cyberbrain_core::{EgressPurpose, Error, Result};
 pub use degrade::{Degraded, Feature};
-pub use embed::{InstalledModel, OllamaEmbedConfig, OllamaEmbedder, ShownModel};
+pub use embed::{EmbedApi, InstalledModel, OllamaEmbedConfig, OllamaEmbedder, ShownModel};
 pub use transcribe::{Segment, Transcript, WhisperClient, WhisperConfig};
 pub use types::{ChatMessage, ChatRequest, ChatResponse, LoadedModel, ModelInfo, Role, Usage};

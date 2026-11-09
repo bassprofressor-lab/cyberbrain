@@ -1339,6 +1339,17 @@ fn run(cli: Cli, out: Out) -> Result<i32> {
             let r = app.bench_embedding(sample)?;
             out.emit(&r, render::bench_embedding)?;
         }
+        Command::FingerprintEmbedding {
+            base_url,
+            model,
+            runs,
+        } => {
+            let r = app.fingerprint_embedding(base_url, model, runs)?;
+            out.emit(&r, render::fingerprint_embedding)?;
+            if r.fingerprint.is_none() {
+                return Ok(1);
+            }
+        }
         Command::Status => {
             let r = runtime()?.block_on(app.status())?;
             out.emit(&r, render::status)?;

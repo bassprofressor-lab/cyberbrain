@@ -751,16 +751,16 @@ pub fn status(r: &StatusReport) -> String {
     for line in &r.drift {
         let _ = writeln!(s, "drift: {line}");
     }
-    let remote = r
-        .embedding
-        .embedder
-        .profile_id
-        .as_deref()
-        .is_some_and(|p| p.starts_with("ollama-"));
-    if remote {
+    let profile = r.embedding.embedder.profile_id.as_deref().unwrap_or("");
+    if profile.starts_with("ollama-") {
         let _ = writeln!(
             s,
             "  served by Ollama (embedding.backend); reachability and digest are checked by the first recall or scan, not here"
+        );
+    } else if profile.starts_with("openai-") {
+        let _ = writeln!(
+            s,
+            "  served by an OpenAI-compatible server (embedding.backend); reachability and fingerprint are checked by the first recall or scan, not here"
         );
     } else {
         let _ = writeln!(s, "  model dir: {}", Slash(&r.embedding.model_dir));
@@ -1316,6 +1316,35 @@ pub fn reviewed(r: &crate::app::ReviewReport) -> String {
     }
     if r.dry_run {
         s.push_str("  --dry-run: nothing was written\n");
+    }
+    s
+}
+
+pub fn fingerprint_embedding(r: &crate::app::FingerprintReport) -> String {
+    let mut s = String::new();
+    let _ = writeln!(s, "server: {}  model: {}", r.base_url, r.model);
+    if let Some(d) = r.dim {
+        let _ = writeln!(s, "dimension: {d}");
+    }
+    for (i, fp) in r.runs.iter().enumerate() {
+        let _ = writeln!(s, "run {}: {fp}", i + 1);
+    }
+    match (&r.fingerprint, &r.config) {
+        (Some(_), Some(cfg)) => {
+            let _ = writeln!(
+                s,
+                "\nevery run agreed. For cyberbrain.toml (the prefixes are part of the profile; \
+                 changing them later re-embeds everything):\n\n{cfg}"
+            );
+        }
+        _ => {
+            let _ = writeln!(
+                s,
+                "\nthe runs disagree: this server does not answer the same text the same way \
+                 twice, so its vectors cannot be pinned. Nothing to configure; try another \
+                 server or run it without batching across requests"
+            );
+        }
     }
     s
 }

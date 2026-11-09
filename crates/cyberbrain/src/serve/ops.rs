@@ -404,6 +404,7 @@ pub async fn status(State(st): State<Arc<ServeState>>) -> ApiResult<Json<StatusR
                 backend: match cfg.embedding.backend {
                     EmbeddingBackend::Model2vec => "static",
                     EmbeddingBackend::Ollama => "ollama",
+                    EmbeddingBackend::OpenAi => "openai",
                 },
                 matches_index,
                 model_hash,

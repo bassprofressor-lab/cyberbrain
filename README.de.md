@@ -379,6 +379,20 @@ Vektoren in den Index zu mischen. Die Anfrage läuft durch dasselbe Register und
 jeder Inferenz-Aufruf, und antwortet Ollama nicht, fällt die Suche auf lexikalisch zurück und
 sagt das.
 
+LM Studio, llama.cpp (`llama-server --embeddings`) und vLLM gehen genauso, über ihr
+OpenAI-kompatibles `/v1/embeddings`. Sie nennen die Gewichte nicht, die sie laden, also tritt
+ein Fingerabdruck an die Stelle der Prüfsumme: der Hash des Vektors, den der Server für einen
+festen Satz liefert.
+
+```console
+$ cyberbrain fingerprint-embedding --base-url http://127.0.0.1:1234/v1 --model <name>
+```
+
+fragt dreimal und druckt den `[embedding]`-Abschnitt nur, wenn alle drei Antworten
+übereinstimmen. Ein llama.cpp-Server mit mehreren parallelen Slots antwortet unter Last nicht
+zweimal gleich; ihn mit `-np 1 --no-cont-batching` starten ([SPEC §6.7](docs/SPEC.md) hat die
+Messungen).
+
 ## Für die EU gebaut, abschaltbar
 
 <picture>

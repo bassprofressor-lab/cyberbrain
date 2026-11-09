@@ -382,6 +382,21 @@ pub enum Command {
         sample: usize,
     },
 
+    /// Ask an OpenAI-compatible embedding server for the fingerprint `[embedding.openai]`
+    /// needs: its vector for a fixed sentence, asked `--runs` times and hashed. The table to
+    /// paste is printed only when every run agreed. Server and model default to that table.
+    FingerprintEmbedding {
+        /// The server's base URL with `/v1`, e.g. `http://127.0.0.1:1234/v1`.
+        #[arg(long)]
+        base_url: Option<String>,
+        /// The model name as `GET <base-url>/models` lists it.
+        #[arg(long)]
+        model: Option<String>,
+        /// How often to ask. One run cannot show that the server answers the same twice.
+        #[arg(long, default_value_t = 3)]
+        runs: usize,
+    },
+
     /// Store health, embedding profile, inference endpoint, compliance profile.
     Status,
 

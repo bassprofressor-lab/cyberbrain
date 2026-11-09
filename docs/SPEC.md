@@ -376,6 +376,46 @@ service" this section allows, held to the rules of the rest of the spec:
 `bench-embedding` measures the installed candidates on the machine at hand and recommends one;
 it downloads nothing.
 
+### 6.7 An OpenAI-compatible server as the embedding backend
+
+`[embedding] backend = "openai"` takes vectors from `POST {base_url}/embeddings` on any
+OpenAI-compatible server (LM Studio, llama.cpp `llama-server --embeddings`, vLLM, Ollama's own
+`/v1`), configured under `[embedding.openai]` (`base_url` with `/v1`, `model`, `dim`,
+`fingerprint`, `query_prefix`, `document_prefix`, `batch`, `timeout_ms`, `api_key_env`). Every
+rule of §6.6 holds unchanged — address, pinning, no proxy, no redirect, gate, audit, blank
+input, hot path, degradation — with one difference: these servers do not say which weights
+they serve, so there is no digest to pin.
+
+- **The fingerprint stands in for the digest.** It is SHA-256, lowercase hex, over the vector
+  the server returns for the fixed sentence `Cyberbrain Fingerabdruck v1: Das Gericht hat die
+  Beschwerde verworfen.`, sent alone and without a prefix, L2-normalised, each component
+  encoded as the little-endian `i32` of `round(x * 1000)`. It is compared before embedding and
+  again at most every 30 s, like the digest; a different one is refused. `cyberbrain
+  fingerprint-embedding` asks the server several times and prints the value only when every
+  run agreed. An empty `fingerprint` is accepted in the file and means "not yet determined":
+  nothing is embedded and recall says why.
+- **What it proves is less than a digest.** Two weight files that agree to three decimals on
+  one sentence pass; a different model, a different quantisation or a different runtime does
+  not. Measured 2026-11-09 with embeddinggemma 300m QAT Q4_0: Ollama 0.40.14 and llama.cpp
+  (build 12211) load the same GGUF file and give different fingerprints (cosine 0.9995 to
+  0.9999 between their vectors), so moving a store between them re-embeds it, as it should.
+- **Measured, not assumed, how stable it is.** Ollama: 15 of 15 runs identical, and bit-identical
+  under concurrent load and inside a batch. llama.cpp with `-np 1 --no-cont-batching`: the
+  same. llama.cpp with its default parallel slots: alone identical, but under concurrent load the
+  probe vector moved by up to 2.6e-3 and four different fingerprints came back in ten runs.
+  Rounding cannot absorb that (the probe's closest component sits 6.6e-7 from a rounding
+  edge), so a busy server of that kind fails the check: semantic search is off for 30 s and the
+  index is not touched. Run such a server with one slot.
+- **The profile id** folds in model, fingerprint, dimension and the document prefix; neither the
+  query prefix nor the address, so moving the same server to another port keeps the index.
+- **`api_key_env` names a variable, never holds a key.** The file lives in the store, the store
+  in a repository. A value that is not a variable name is refused at load; a named variable
+  that is unset leaves recall lexical and says which.
+- **No truncation is asked for.** The OpenAI surface has no such field. llama.cpp refuses an
+  input longer than its physical batch (default 512 tokens), which a block near the cap of §3.3
+  can reach: start it with `-b` and `-ub` at the model's context length. A refused block costs
+  its note the vectors until the next scan, as any failed embedding does.
+
 ---
 
 ## 7. Retrieval
@@ -454,6 +494,9 @@ cyberbrain review [<name> --accept|--reject --reason] what is waiting, and decid
 cyberbrain forget <name|id> [--dry-run] [--report FILE [--sign]]
                                       erase note, blocks, vectors, links, and say what went
 cyberbrain manifest [--path DIR]      record the digests a model artefact is checked against
+cyberbrain fingerprint-embedding [--base-url U] [--model M] [--runs N]
+                                      the fingerprint an OpenAI-compatible embedding server
+                                      is checked against (§6.7)
 cyberbrain doctor                     dangling links, ring cap, stale index, orphan vectors
 cyberbrain status [--json]            store health, model, backend, compliance profile
 cyberbrain export <name|id> [--format md|json]

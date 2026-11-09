@@ -595,7 +595,7 @@ fn digest(
         ),
     }
     let embedding = &app.config().embedding;
-    if embedding.backend != cyberbrain_core::config::EmbeddingBackend::Ollama {
+    if embedding.backend == cyberbrain_core::config::EmbeddingBackend::Model2vec {
         let model_dir = app.config().model_dir();
         let model_present = model_dir.join("model.safetensors").is_file()
             && model_dir.join("tokenizer.json").is_file();

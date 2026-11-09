@@ -251,6 +251,7 @@ export const de: Dict = {
       backend: "Backend",
       backendStatic: "Tabellennachschlag, kein Transformer zur Abfragezeit",
       backendOllama: "Transformer über ein lokales Ollama, ein Durchlauf je Block und Anfrage",
+      backendOpenai: "Transformer über einen lokalen OpenAI-kompatiblen Server, ein Durchlauf je Block und Anfrage",
       hash: "Artefakt-Hash",
       hashNone: "keiner: kein Artefakt und kein Profil festgehalten",
       verified: "geprüft",

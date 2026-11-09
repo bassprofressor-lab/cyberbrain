@@ -1244,8 +1244,9 @@ enum EmbedderState {
         manifest: ArtefactManifest,
         paths: ModelPaths,
     },
-    /// `backend = "ollama"`: vectors from a local Ollama. Constructed without a request;
-    /// reachability and the digest are checked by the first call that embeds.
+    /// `backend = "ollama"` or `"openai"`: vectors from a local server. Constructed without a
+    /// request; reachability and the digest or fingerprint are checked by the first call that
+    /// embeds.
     Remote {
         embedder: Arc<QueryCache<OllamaEmbedder>>,
     },
@@ -1827,7 +1828,23 @@ impl App {
     }
 
     fn load_embedder(&self) -> EmbedderState {
-        if let Some(cfg) = self.ollama_embed_config() {
+        if let Some(reason) = self.openai_unpinned() {
+            return EmbedderState::Absent { reason };
+        }
+        if let Some(cfg) = self.remote_embed_config() {
+            // Named but unset: said here, not left to the server's bare 401.
+            if let cyberbrain_llm::EmbedApi::OpenAi { api_key: None } = &cfg.api
+                && let Some(o) = &self.config.embedding.openai
+                && !o.api_key_env.is_empty()
+            {
+                return EmbedderState::Absent {
+                    reason: format!(
+                        "embedding.openai.api_key_env names {}, which is not set in this \
+                         process's environment; search is lexical only",
+                        o.api_key_env
+                    ),
+                };
+            }
             let audit: Arc<dyn cyberbrain_llm::AuditSink> = Arc::new(self.policy.audit().clone());
             return match OllamaEmbedder::new(cfg, audit, self.gate.clone()) {
                 Ok(e) => EmbedderState::Remote {
@@ -1854,10 +1871,46 @@ impl App {
         }
     }
 
-    /// `[embedding.ollama]` in the shape the embedder takes, when that is the configured
-    /// backend. The address switches are the inference endpoint's: one operator decision
-    /// about which networks may see note text, not two that can disagree.
-    fn ollama_embed_config(&self) -> Option<OllamaEmbedConfig> {
+    /// Why an `openai` backend cannot embed yet: no fingerprint pins what the server serves.
+    fn openai_unpinned(&self) -> Option<String> {
+        let o = self.config.embedding.openai.as_ref()?;
+        (self.config.embedding.backend == EmbeddingBackend::OpenAi
+            && o.fingerprint.trim().is_empty())
+        .then(|| {
+            "embedding.openai.fingerprint is empty, so nothing pins what the server serves; \
+             `cyberbrain fingerprint-embedding` prints it. Search is lexical only until then"
+                .to_string()
+        })
+    }
+
+    /// `[embedding.ollama]` or `[embedding.openai]` in the shape the embedder takes, when
+    /// that is the configured backend. The address switches are the inference endpoint's: one
+    /// operator decision about which networks may see note text, not two that can disagree.
+    fn remote_embed_config(&self) -> Option<OllamaEmbedConfig> {
+        if self.config.embedding.backend == EmbeddingBackend::OpenAi {
+            let o = self.config.embedding.openai.as_ref()?;
+            return Some(OllamaEmbedConfig {
+                base_url: o.base_url.clone(),
+                model: o.model.clone(),
+                digest: o.fingerprint.trim().to_ascii_lowercase(),
+                dim: o.dim,
+                query_prefix: o.query_prefix.clone(),
+                document_prefix: o.document_prefix.clone(),
+                num_ctx: 0,
+                batch: o.batch,
+                timeout: std::time::Duration::from_millis(o.timeout_ms),
+                keep_alive: String::new(),
+                api: cyberbrain_llm::EmbedApi::OpenAi {
+                    api_key: (!o.api_key_env.is_empty())
+                        .then(|| std::env::var(&o.api_key_env).ok())
+                        .flatten()
+                        .filter(|k| !k.is_empty()),
+                },
+                allow_public_endpoint: self.config.inference.allow_public_endpoint,
+                allow_overlay_network: self.config.inference.allow_overlay_network,
+                profile_id: o.profile_id(),
+            });
+        }
         if self.config.embedding.backend != EmbeddingBackend::Ollama {
             return None;
         }
@@ -1873,6 +1926,7 @@ impl App {
             batch: o.batch,
             timeout: std::time::Duration::from_millis(o.timeout_ms),
             keep_alive: o.keep_alive.clone(),
+            api: cyberbrain_llm::EmbedApi::Ollama,
             allow_public_endpoint: self.config.inference.allow_public_endpoint,
             allow_overlay_network: self.config.inference.allow_overlay_network,
             profile_id: o.profile_id(),
@@ -1902,9 +1956,12 @@ impl App {
             if let Some(EmbedderState::Absent { reason }) = self.embedder.get() {
                 return ModelIdentity::Absent(reason.clone());
             }
-            // The Ollama identity is the configuration's: it pins model, digest and dimension,
-            // and whether the server still agrees is checked where vectors are made.
-            if let Some(cfg) = self.ollama_embed_config() {
+            if let Some(reason) = self.openai_unpinned() {
+                return ModelIdentity::Absent(reason);
+            }
+            // A remote identity is the configuration's: it pins model, digest or fingerprint and
+            // dimension, and whether the server still agrees is checked where vectors are made.
+            if let Some(cfg) = self.remote_embed_config() {
                 return ModelIdentity::Ready(EmbeddingProfile {
                     id: cfg.profile_id,
                     dim: cfg.dim,
@@ -6623,24 +6680,37 @@ impl ModelInventory for App {
         }
         if let EmbedderState::Remote { embedder } = self.embedder() {
             let cfg = embedder.inner().config();
+            let ollama = cfg.api == cyberbrain_llm::EmbedApi::Ollama;
             let mut c = ModelCard::new(
                 ModelRole::Embedding,
                 cfg.model.clone(),
-                format!("Ollama at {}", cfg.base_url),
+                if ollama {
+                    format!("Ollama at {}", cfg.base_url)
+                } else {
+                    format!("OpenAI-compatible server at {}", cfg.base_url)
+                },
                 "transformer embeddings for hybrid recall over the notes in this store",
             );
             c.dimension = Some(cfg.dim);
-            c.format = Some(format!(
-                "Ollama POST /api/embed, digest sha256:{}, num_ctx {}, document prefix {:?}, query prefix {:?}",
-                cfg.digest, cfg.num_ctx, cfg.document_prefix, cfg.query_prefix
-            ));
+            c.format = Some(if ollama {
+                format!(
+                    "Ollama POST /api/embed, digest sha256:{}, num_ctx {}, document prefix {:?}, query prefix {:?}",
+                    cfg.digest, cfg.num_ctx, cfg.document_prefix, cfg.query_prefix
+                )
+            } else {
+                format!(
+                    "POST /embeddings, fingerprint {}, document prefix {:?}, query prefix {:?}",
+                    cfg.digest, cfg.document_prefix, cfg.query_prefix
+                )
+            });
             c.notes.push(format!(
-                "the digest is compared with what Ollama serves before embedding, at most every {} s; \
+                "the {} is compared with what the server serves before embedding, at most every {} s; \
                  a different one is refused",
+                if ollama { "digest" } else { "fingerprint" },
                 cyberbrain_llm::embed::VERIFY_EVERY.as_secs()
             ));
             c.notes.push(
-                "licence and weights are those of the model in the operator's Ollama; not read by this tool"
+                "licence and weights are those of the model on the operator's server; not read by this tool"
                     .into(),
             );
             cards.push(c);
@@ -6779,7 +6849,7 @@ mod embed_bench;
 mod same_topic;
 mod signoff;
 pub use anchoring::{AnchorRequest, AnchoredFinding, AnchoredNote};
-pub use embed_bench::EmbedBenchReport;
+pub use embed_bench::{EmbedBenchReport, FingerprintReport};
 pub use signoff::SignOffReport;
 
 #[cfg(test)]

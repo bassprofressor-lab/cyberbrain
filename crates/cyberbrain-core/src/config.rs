@@ -394,10 +394,14 @@ pub struct EmbeddingConfig {
     pub model_download_consent: bool,
     /// Who produces the vectors. `model2vec` (the default) reads the artefact under
     /// `model_path` in process. `ollama` asks a local Ollama for them, configured under
-    /// `[embedding.ollama]`; the artefact keys above are then not read.
+    /// `[embedding.ollama]`; `openai` asks any OpenAI-compatible server (LM Studio,
+    /// llama.cpp, vLLM), configured under `[embedding.openai]`. With either, the artefact keys
+    /// above are not read.
     pub backend: EmbeddingBackend,
     /// Settings for `backend = "ollama"`. Required there, ignored otherwise.
     pub ollama: Option<OllamaEmbeddingConfig>,
+    /// Settings for `backend = "openai"`. Required there, ignored otherwise.
+    pub openai: Option<OpenAiEmbeddingConfig>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -408,6 +412,80 @@ pub enum EmbeddingBackend {
     Model2vec,
     /// A transformer embedding model served by a local Ollama (`POST /api/embed`).
     Ollama,
+    /// An embedding model behind a local OpenAI-compatible server (`POST /v1/embeddings`).
+    #[serde(rename = "openai")]
+    OpenAi,
+}
+
+/// An embedding model behind a local OpenAI-compatible server: LM Studio, llama.cpp
+/// (`llama-server --embeddings`), vLLM, or Ollama's own `/v1`.
+///
+/// These servers do not say which weights they serve, so `fingerprint` stands where the
+/// Ollama digest stands: the SHA-256 of the vector the server returns for a fixed sentence,
+/// rounded (SPEC §6.7). `cyberbrain fingerprint-embedding` computes it. A server answering
+/// with another is refused, never silently mixed into the index.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OpenAiEmbeddingConfig {
+    /// Base URL with `/v1`, e.g. `http://127.0.0.1:1234/v1`. Held to the same address rules
+    /// as `inference.base_url`. No default: there is no one port these servers agree on.
+    pub base_url: String,
+    /// Model name as `GET {base_url}/models` lists it.
+    pub model: String,
+    /// Vector dimension the model returns. Part of the profile; a different answer is refused.
+    pub dim: usize,
+    /// 64 hex digits from `cyberbrain fingerprint-embedding`. Empty until then, and nothing
+    /// is embedded while it is.
+    pub fingerprint: String,
+    /// Prepended to every query.
+    pub query_prefix: String,
+    /// Prepended to every block.
+    pub document_prefix: String,
+    /// Blocks per request during a scan.
+    pub batch: usize,
+    /// Per-request timeout. A cold model load is part of the first request.
+    pub timeout_ms: u64,
+    /// Name of an environment variable holding a key (vLLM `--api-key`), sent as a bearer
+    /// token. The name, never the key: this file lives in the store, the store in a repository.
+    pub api_key_env: String,
+}
+
+impl Default for OpenAiEmbeddingConfig {
+    fn default() -> Self {
+        Self {
+            base_url: String::new(),
+            model: String::new(),
+            dim: 0,
+            fingerprint: String::new(),
+            query_prefix: String::new(),
+            document_prefix: String::new(),
+            batch: 32,
+            timeout_ms: 120_000,
+            api_key_env: String::new(),
+        }
+    }
+}
+
+impl OpenAiEmbeddingConfig {
+    /// As [`OllamaEmbeddingConfig::profile_id`]: model, fingerprint, dimension and the document
+    /// prefix, which changes every stored vector. Neither the query prefix nor the address is
+    /// in it: moving the same model to another port must not wipe the index.
+    pub fn profile_id(&self) -> String {
+        let settings = blake3::hash(self.document_prefix.as_bytes()).to_hex();
+        let fp: String = self
+            .fingerprint
+            .trim()
+            .chars()
+            .take(12)
+            .collect::<String>()
+            .to_ascii_lowercase();
+        format!(
+            "openai-{}-{fp}-d{}-{}",
+            self.model,
+            self.dim,
+            &settings[..12]
+        )
+    }
 }
 
 /// A transformer embedding model behind a local Ollama.
@@ -624,6 +702,7 @@ impl Default for EmbeddingConfig {
             model_download_consent: false,
             backend: EmbeddingBackend::Model2vec,
             ollama: None,
+            openai: None,
         }
     }
 }
@@ -752,6 +831,22 @@ profile = "static-model2vec"
 # Your agreement to that one download. It is stored rather than asked each run, because
 # consent that is forgotten on restart just gets clicked away.
 model_download_consent = false
+# Who produces the vectors: "model2vec" (the artefact above, in process), "ollama" (a local
+# Ollama, under [embedding.ollama]) or "openai" (any OpenAI-compatible server: LM Studio,
+# llama.cpp, vLLM). Same address rules as [inference], every request in the audit log.
+# backend = "model2vec"
+#
+# [embedding.openai]
+# base_url = "http://127.0.0.1:1234/v1"
+# model = "text-embedding-embeddinggemma-300m"   # as GET <base_url>/models names it
+# dim = 768
+# The server names no weights; this pins them instead. `cyberbrain fingerprint-embedding`
+# prints it. A server answering with another is refused, never mixed into the index.
+# fingerprint = ""
+# query_prefix = "task: search result | query: "
+# document_prefix = "title: none | text: "
+# The NAME of an environment variable holding a key (vLLM --api-key), never the key itself.
+# api_key_env = ""
 
 [inference]
 # OpenAI-compatible endpoint for the optional local LLM layer (Ollama, LM Studio,
@@ -1000,6 +1095,55 @@ impl Config {
                 return Err(bad(
                     "embedding.ollama",
                     "num_ctx, batch and timeout_ms must be greater than 0".into(),
+                ));
+            }
+        }
+        if self.embedding.backend == EmbeddingBackend::OpenAi {
+            let Some(o) = &self.embedding.openai else {
+                return Err(bad(
+                    "embedding.openai",
+                    "backend = \"openai\" needs an [embedding.openai] table".into(),
+                ));
+            };
+            endpoint_host(&o.base_url)
+                .map_err(|why| bad("embedding.openai.base_url", why.to_string()))?;
+            if o.model.trim().is_empty() {
+                return Err(bad("embedding.openai.model", "must not be empty".into()));
+            }
+            if o.dim == 0 {
+                return Err(bad("embedding.openai.dim", "must be greater than 0".into()));
+            }
+            // Empty is allowed: it is the state between choosing a server and running
+            // `fingerprint-embedding` against it, which reads this table. Search is lexical
+            // until it is filled in, and says why.
+            let fp = o.fingerprint.trim();
+            if !fp.is_empty() && fp.len() != 64 || !fp.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Err(bad(
+                    "embedding.openai.fingerprint",
+                    format!(
+                        "{:?} is not a fingerprint; `cyberbrain fingerprint-embedding` prints \
+                         the 64 hex digits for the configured server and model",
+                        o.fingerprint
+                    ),
+                ));
+            }
+            if o.batch == 0 || o.timeout_ms == 0 {
+                return Err(bad(
+                    "embedding.openai",
+                    "batch and timeout_ms must be greater than 0".into(),
+                ));
+            }
+            let name = &o.api_key_env;
+            if !name.is_empty()
+                && (name.starts_with(|c: char| c.is_ascii_digit())
+                    || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+            {
+                // Said this way because what lands here is usually the key itself.
+                return Err(bad(
+                    "embedding.openai.api_key_env",
+                    "must be the name of an environment variable (letters, digits, _), \
+                     never the key itself"
+                        .into(),
                 ));
             }
         }
@@ -1256,6 +1400,73 @@ document_prefix = "title: none | text: "
             o.profile_id()
                 .starts_with("ollama-embeddinggemma:300m-qat-q4_0-9284ddb28f3e-d768-")
         );
+    }
+
+    const OPENAI: &str = r#"
+[embedding]
+backend = "openai"
+
+[embedding.openai]
+base_url = "http://127.0.0.1:1234/v1"
+model = "text-embedding-embeddinggemma-300m"
+dim = 768
+fingerprint = "5c0b4f7d3e2a1908f6e5d4c3b2a1908f7e6d5c4b3a291807f6e5d4c3b2a19080"
+"#;
+
+    #[test]
+    fn an_openai_backend_parses_and_its_profile_names_model_fingerprint_and_dimension() {
+        let cfg = Config::parse(OPENAI, p()).unwrap();
+        assert_eq!(cfg.embedding.backend, EmbeddingBackend::OpenAi);
+        let o = cfg.embedding.openai.unwrap();
+        assert_eq!((o.batch, o.timeout_ms), (32, 120_000));
+        assert!(
+            o.profile_id()
+                .starts_with("openai-text-embedding-embeddinggemma-300m-5c0b4f7d3e2a-d768-"),
+            "{}",
+            o.profile_id()
+        );
+        let mut moved = o.clone();
+        moved.base_url = "http://127.0.0.1:8080/v1".into();
+        moved.query_prefix = "query: ".into();
+        assert_eq!(
+            moved.profile_id(),
+            o.profile_id(),
+            "address and query prefix"
+        );
+        let mut doc = o.clone();
+        doc.document_prefix = "passage: ".into();
+        assert_ne!(doc.profile_id(), o.profile_id());
+    }
+
+    #[test]
+    fn an_openai_backend_without_its_table_or_with_a_bad_fingerprint_is_refused() {
+        let err = Config::parse("[embedding]\nbackend = \"openai\"\n", p()).unwrap_err();
+        assert!(err.to_string().contains("embedding.openai"), "{err}");
+        let bad = OPENAI.replace(
+            "5c0b4f7d3e2a1908f6e5d4c3b2a1908f7e6d5c4b3a291807f6e5d4c3b2a19080",
+            "5c0b4f7d3e2a",
+        );
+        let err = Config::parse(&bad, p()).unwrap_err();
+        assert!(
+            err.to_string().contains("embedding.openai.fingerprint"),
+            "{err}"
+        );
+        let unset = OPENAI.replace(
+            "5c0b4f7d3e2a1908f6e5d4c3b2a1908f7e6d5c4b3a291807f6e5d4c3b2a19080",
+            "",
+        );
+        assert!(
+            Config::parse(&unset, p()).is_ok(),
+            "empty is the state before fingerprint-embedding ran"
+        );
+    }
+
+    #[test]
+    fn an_api_key_where_its_variable_name_belongs_is_refused() {
+        let with = |v: &str| OPENAI.to_string() + &format!("api_key_env = {v:?}\n");
+        assert!(Config::parse(&with("VLLM_API_KEY"), p()).is_ok());
+        let err = Config::parse(&with("sk-live-abc123"), p()).unwrap_err();
+        assert!(err.to_string().contains("never the key itself"), "{err}");
     }
 
     #[test]

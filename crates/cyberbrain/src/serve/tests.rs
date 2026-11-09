@@ -127,6 +127,19 @@ impl Fx {
         )
     }
 
+    /// The same through an OpenAI-compatible server; equally nothing is contacted.
+    fn with_openai_embedding() -> Fx {
+        Fx::with_config_and_router(
+            |cfg| {
+                cfg.replacen("[embedding]\n", "[embedding]\nbackend = \"openai\"\n", 1)
+                    + "\n[embedding.openai]\nbase_url = \"http://127.0.0.1:1234/v1\"\n\
+                       model = \"text-embedding-embeddinggemma-300m\"\ndim = 768\n\
+                       fingerprint = \"9284ddb28f3e32696e612d3bf6bf9666c560c0aa6106f8be01f71d147d5c5cb2\"\n"
+            },
+            |app| router_with(app, PathBuf::new(), None, ours()),
+        )
+    }
+
     fn with_router(make: impl FnOnce(Arc<App>) -> Router) -> Fx {
         Fx::with_config_and_router(|cfg| cfg, make)
     }
@@ -340,6 +353,15 @@ async fn status_names_the_configured_embedding_backend() {
     assert_eq!(s["embedding"]["backend"], "static");
     let s = Fx::with_ollama_embedding().ok("/api/v1/status").await;
     assert_eq!(s["embedding"]["backend"], "ollama", "{}", s["embedding"]);
+    let s = Fx::with_openai_embedding().ok("/api/v1/status").await;
+    assert_eq!(s["embedding"]["backend"], "openai", "{}", s["embedding"]);
+    assert!(
+        s["embedding"]["profile_id"].as_str().is_some_and(
+            |p| p.starts_with("openai-text-embedding-embeddinggemma-300m-9284ddb28f3e-d768-")
+        ),
+        "{}",
+        s["embedding"]
+    );
 }
 
 #[tokio::test]

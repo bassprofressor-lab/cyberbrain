@@ -257,6 +257,7 @@ export const en = {
       backend: "backend",
       backendStatic: "token lookup, no transformer at query time",
       backendOllama: "transformer through a local Ollama, a forward pass per block and query",
+      backendOpenai: "transformer through a local OpenAI-compatible server, a forward pass per block and query",
       hash: "artefact hash",
       hashNone: "none: no artefact and no profile recorded",
       verified: "verified",
