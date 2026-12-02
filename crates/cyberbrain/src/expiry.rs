@@ -22,7 +22,7 @@ pub fn parse(value: &str, now: jiff::Timestamp) -> Result<String> {
             .to_ascii_uppercase()
             .parse()
             .map_err(|e| bad(format!("{e}")))?;
-        now.to_zoned(jiff::tz::TimeZone::UTC)
+        now.to_zoned_datetime(jiff::tz::TimeZone::UTC)
             .checked_add(span)
             .map_err(|e| bad(format!("{e}")))?
             .timestamp()
@@ -31,7 +31,7 @@ pub fn parse(value: &str, now: jiff::Timestamp) -> Result<String> {
     } else if let Ok(d) = v.parse::<jiff::civil::Date>() {
         // Through the end of the day: "expires 31 March" means it still works on the 31st.
         d.at(23, 59, 59, 0)
-            .to_zoned(jiff::tz::TimeZone::UTC)
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
             .map_err(|e| bad(format!("{e}")))?
             .timestamp()
     } else {

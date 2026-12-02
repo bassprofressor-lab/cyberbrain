@@ -235,7 +235,7 @@ fn stored_chain_hash(entry: &AuditEntry) -> Option<String> {
 /// by hand rather than via `Display`, which trims a zero fraction and would produce rows
 /// of two different widths in a column that `since` compares as strings.
 fn format_ts(ts: jiff::Timestamp) -> String {
-    let z = ts.to_zoned(jiff::tz::TimeZone::UTC);
+    let z = ts.to_zoned_datetime(jiff::tz::TimeZone::UTC);
     format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
         z.year(),

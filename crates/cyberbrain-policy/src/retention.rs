@@ -53,7 +53,7 @@ pub fn parse_duration(s: &str) -> Result<Span> {
 /// `created + retention`, in UTC. Calendar units (years, months) need a zoned date.
 pub fn expires_at(created: Timestamp, retention: Span) -> Result<Timestamp> {
     created
-        .to_zoned(TimeZone::UTC)
+        .to_zoned_datetime(TimeZone::UTC)
         .checked_add(retention)
         .map(|z| z.timestamp())
         .map_err(|e| Error::Config(format!("retention overflows the calendar: {e}")))

@@ -168,7 +168,7 @@ pub struct DayBucket {
 /// The days from `first` to `last` inclusive, as `YYYY-MM-DD`.
 pub fn day_axis(days: usize) -> Vec<String> {
     let today = jiff::Timestamp::now()
-        .to_zoned(jiff::tz::TimeZone::UTC)
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .date();
     (0..days)
         .rev()
