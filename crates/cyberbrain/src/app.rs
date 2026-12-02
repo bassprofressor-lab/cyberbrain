@@ -3835,7 +3835,9 @@ impl App {
                 body.push_str(&format!("- {o}\n"));
             }
         }
-        let stamp = jiff::Zoned::now().strftime("%Y%m%d-%H%M").to_string();
+        let stamp = jiff::ZonedDateTime::now()
+            .strftime("%Y%m%d-%H%M")
+            .to_string();
         let title = if s.title.is_empty() {
             "session".to_string()
         } else {

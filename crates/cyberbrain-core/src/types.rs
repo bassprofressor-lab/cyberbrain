@@ -215,7 +215,7 @@ pub mod moment {
         }
         match s.parse::<jiff::civil::Date>() {
             Ok(d) => d
-                .to_zoned(jiff::tz::TimeZone::UTC)
+                .to_zoned_datetime(jiff::tz::TimeZone::UTC)
                 .map(|z| z.timestamp())
                 .map_err(|e| format!("`{s}`: {e}")),
             Err(_) => Err(format!(

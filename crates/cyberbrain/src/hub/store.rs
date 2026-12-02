@@ -3128,7 +3128,7 @@ pub fn cutoff_for(period: &str, now: &str) -> Result<String> {
         .parse()
         .map_err(|e| Error::Config(format!("timestamp `{now}`: {e}")))?;
     let then = now
-        .to_zoned(jiff::tz::TimeZone::UTC)
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .checked_sub(span)
         .map_err(|e| bad(format!("{e}")))?
         .timestamp();
@@ -3220,7 +3220,7 @@ pub fn invitation_expiry(period: &str, now: &str) -> Result<String> {
     let start: jiff::Timestamp = now
         .parse()
         .map_err(|e| Error::Config(format!("timestamp `{now}`: {e}")))?;
-    let zoned = start.to_zoned(jiff::tz::TimeZone::UTC);
+    let zoned = start.to_zoned_datetime(jiff::tz::TimeZone::UTC);
     let end = zoned
         .checked_add(span)
         .map_err(|e| bad(format!("{e}")))?

@@ -413,7 +413,7 @@ fn transcript_name(path: &std::path::Path) -> String {
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let day = jiff::Zoned::now().date();
+    let day = jiff::ZonedDateTime::now().date();
     let base = import::slug::slugify(&format!("transcript {stem} {day}"));
     let name: String = base.chars().take(80).collect();
     name.trim_end_matches('-').to_string()
@@ -445,7 +445,7 @@ fn transcript_body(
         out.push_str(&format!(
             "*Transcribed locally from `{file_name}`{length} · whisper {} · {}*\n\n",
             t.model,
-            jiff::Zoned::now().date()
+            jiff::ZonedDateTime::now().date()
         ));
     }
     if segments && !t.segments.is_empty() {
