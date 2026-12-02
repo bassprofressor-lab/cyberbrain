@@ -12,6 +12,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## [Unreleased]
 
+## [0.12.3] - 2026-12-02
+
+### Security
+
+- **curve25519-dalek 5.1.0.** Updated from 5.0.0, which RUSTSEC-2026-0620 reports as vulnerable.
+- **sha2 0.11.3.** Updated from 0.11.2, which its authors withdrew from crates.io. The fixes in
+  0.11.3 concern AArch64 and RISC-V backends.
+
+Nothing else in the program changed, and the index schema is still 7.
+
 ## [0.12.2] - 2026-11-28
 
 ### Security
