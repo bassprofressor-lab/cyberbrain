@@ -12,6 +12,47 @@ zählen einmal), Recall mit `-n 100` Blöcken:
 r@k = mindestens eine richtige Notiz unter den ersten k · rall@10 = alle richtigen unter den
 ersten 10 · MRR = Kehrwert des Rangs der ersten richtigen · nDCG@10 binär.
 
+## Lauf 04.12.2026 (LongMemEval-S, embeddinggemma)
+
+| | |
+|---|---|
+| Datum | 2026-12-04, 07:10–07:59 UTC (≈ 49 min) |
+| Commit | `6999728` (main, 0.12.3), `cargo build --release`, offline gebaut |
+| Modell | Ollama 0.40.19 (Docker), `embeddinggemma:300m-qat-q4_0`, Fassung runner llamacpp, Gewichte sha256 `9284ddb2…5cb2`, byte-gleich mit dem Produktionsstore auf S1 (lokales Tag `…-llamacpp`, weil die Registry heute nur die ggml-Fassung `98e0321f…` ausliefert), 768 Dim., `num_ctx` 512, Präfixe wie in der Store-Konfiguration |
+| Hardware | KI-Box GMKtec EVO-X5, Ryzen AI Max+ PRO 495, 192 GB, Ubuntu 26.10; Vulkan auf der iGPU (Radeon 8065S), alle 25 Schichten auf der GPU |
+| Lauf | `retrieval-bench.py longmemeval --jobs 4 -n 100 --unit note`, 470 Fragen (30 `_abs` ausgelassen) |
+| Gegenproben | Datensatz-sha256 `d6f21ea9…c3a442` wie am 26.09.; Kosinus „Das Update ist sicher.“/„… nicht sicher.“ 0,889 (S1-CPU 0,888); **lexikalische Zeilen in allen Fragetypen ziffergenau gleich wie am 26.09.** |
+
+| Fragetyp | n | Modus | r@1 | r@3 | r@5 | r@10 | rall@10 | MRR | nDCG@10 |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| **alle** | 470 | hybrid | **0,911** | **0,974** | **0,989** | **0,998** | **0,957** | **0,944** | **0,942** |
+| | | lexikalisch | 0,843 | 0,932 | 0,960 | 0,979 | 0,898 | 0,892 | 0,883 |
+| knowledge-update | 72 | hybrid | 0,986 | 1,000 | 1,000 | 1,000 | 1,000 | 0,993 | 0,990 |
+| | | lexikalisch | 0,972 | 1,000 | 1,000 | 1,000 | 0,972 | 0,986 | 0,972 |
+| multi-session | 121 | hybrid | 0,917 | 0,975 | 1,000 | 1,000 | 0,926 | 0,949 | 0,932 |
+| | | lexikalisch | 0,810 | 0,942 | 0,975 | 0,992 | 0,802 | 0,881 | 0,842 |
+| single-session-assistant | 56 | hybrid | 1,000 | 1,000 | 1,000 | 1,000 | 1,000 | 1,000 | 1,000 |
+| | | lexikalisch | 0,982 | 1,000 | 1,000 | 1,000 | 1,000 | 0,991 | 0,993 |
+| single-session-preference | 30 | hybrid | 0,767 | 0,900 | 0,933 | 1,000 | 1,000 | 0,840 | 0,878 |
+| | | lexikalisch | 0,400 | 0,633 | 0,733 | 0,867 | 0,867 | 0,547 | 0,619 |
+| single-session-user | 64 | hybrid | 0,875 | 1,000 | 1,000 | 1,000 | 1,000 | 0,935 | 0,952 |
+| | | lexikalisch | 0,938 | 0,969 | 0,984 | 0,984 | 0,984 | 0,956 | 0,962 |
+| temporal-reasoning | 127 | hybrid | 0,874 | 0,953 | 0,976 | 0,992 | 0,913 | 0,917 | 0,909 |
+| | | lexikalisch | 0,795 | 0,906 | 0,945 | 0,969 | 0,866 | 0,857 | 0,844 |
+
+Gegen den 26.09. (hybrid, v0.6.1 mit model2vec): r@1 0,843 → 0,911, r@5 0,966 → 0,989, MRR
+0,895 → 0,944, rall@10 0,932 → 0,957. Der größte Sprung bei den Vorlieben-Fragen (r@1 0,433 →
+0,767), wo die Antwort selten dieselben Wörter trägt wie die Frage. Weiter schwach: Bei
+single-session-user liegt hybrid auf r@1 unter lexikalisch (0,875 gegen 0,938). Die Vektoren
+ziehen dort weiterhin eine thematisch ähnliche, aber falsche Sitzung nach vorn, also genau
+„ähnlich ist nicht dasselbe“. Weiterhin **keine QA-Genauigkeit**, also nicht vergleichbar mit
+Antwortquoten wie den 95,4 % von LongMemOS (arXiv 2612.04831, Selbstauskunft, Kern proprietär).
+
+Nicht erhoben: JSON (`--out`) und Latenz. `latency()` brach nach der Tabelle mit „daemon did not
+come up within 60 s“ ab, deshalb wurde `--out` nie geschrieben. Vermutung (ungeprüft): Mit
+Ollama-Einbettung braucht auch der Daemon je Anfrage einen Modellaufruf, die Bedingung
+`probe < first/4` greift dann nicht. Die Kennzahlen oben stammen aus der Ausgabe des Laufs.
+
 ## Lauf 26.09.2026
 
 | | |
