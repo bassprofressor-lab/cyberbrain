@@ -175,6 +175,8 @@ pub struct RecallEcho {
 pub struct RecallResult {
     pub hits: Vec<Hit>,
     pub conflicts: Vec<cyberbrain_core::Conflict>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub same_topic: Vec<cyberbrain_core::SameTopic>,
     pub caveats: Vec<String>,
     pub mode: &'static str,
     pub elapsed_ms: f64,

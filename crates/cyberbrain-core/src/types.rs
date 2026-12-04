@@ -350,11 +350,30 @@ pub struct Conflict {
     pub reason: String,
 }
 
+/// Two hits from different notes that say nearly the same thing while neither is marked as
+/// replacing the other (2026-12-04). Deterministic, from the stored vectors alone: unlike
+/// [`Conflict`] it needs no model, and it claims nothing about who is right. It names the
+/// pair so a reader looks at both instead of trusting whichever ranked first.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SameTopic {
+    /// The note updated earlier, by name.
+    pub older: String,
+    pub older_citation: String,
+    pub newer: String,
+    pub newer_citation: String,
+    /// Cosine of the two blocks' vectors.
+    pub cosine: f32,
+}
+
 /// The full answer to a recall, including what could not be checked.
 #[derive(Debug, Clone, Serialize)]
 pub struct RecallResult {
     pub hits: Vec<Hit>,
     pub conflicts: Vec<Conflict>,
+    /// Near-identical hits with no supersession between them. Left out of JSON when empty,
+    /// so a consumer that predates it sees nothing new.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub same_topic: Vec<SameTopic>,
     /// Checks that were skipped and why. Never empty out of politeness: a skipped
     /// contradiction check that says nothing is indistinguishable from one that passed.
     pub caveats: Vec<String>,

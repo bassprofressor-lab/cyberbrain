@@ -12,6 +12,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## [Unreleased]
 
+### Changed
+
+- **A hit shows its rank, not "% of top".** `(100% of top)` read like a confidence. The number
+  is how close a block sits to the question next to the best hit, and the line now says
+  `(rank 100%)`. A last line after the hits says that rank is not evidence and names the marks
+  that are (`[checked]`, `[superseded]`, `[invalid]`). Anything that parsed `% of top` out of
+  the text output has to follow; `--json` is unchanged (`score`).
+
+### Added
+
+- **Same topic, nobody said which replaces which.** Recall compares the stored vectors of its
+  first ten hits. Two hits from different notes that are at least 0.85 alike, with neither
+  replaced, expired, nor linked to the other, are named (at most two pairs), older first, with
+  the `cyberbrain invalidate <older> --by <newer>` that records a replacement. No model runs,
+  so this works where the contradiction check is skipped. JSON: `same_topic`, absent when
+  empty. Threshold from 25 everyday questions on a store of 3,400 notes: p99 of all hit pairs
+  0.843, and the pairs above 0.85 were all versions of one fact.
+
 ## [0.12.3] - 2026-12-02
 
 ### Security

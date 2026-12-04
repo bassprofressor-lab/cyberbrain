@@ -7,7 +7,7 @@ the machine unless you say so, and every path that could is listed in one place 
 
 ```console
 $ cyberbrain recall 'postgres data directory'
-1. r2-867ef2a8cd01  r2  pg18-moves-pgdata  (100% of top)
+1. r2-867ef2a8cd01  r2  pg18-moves-pgdata  (rank 100%)
      # PostgreSQL 18 moves PGDATA
      The official `postgres:18` image puts the data directory at
      `/var/lib/postgresql/18/docker` instead of `/var/lib/postgresql/data` ...

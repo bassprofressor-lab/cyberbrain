@@ -535,6 +535,7 @@ impl Index {
         Ok(RecallResult {
             hits,
             conflicts: Vec::new(),
+            same_topic: Vec::new(),
             caveats,
         })
     }

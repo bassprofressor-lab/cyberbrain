@@ -118,6 +118,7 @@ pub async fn recall(
     Ok(Json(RecallResult {
         hits,
         conflicts: result.conflicts,
+        same_topic: result.same_topic,
         caveats,
         mode,
         elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,

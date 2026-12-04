@@ -6266,3 +6266,62 @@ fn without_a_model_a_write_names_nothing() {
     );
     assert!(w.get("may_replace").is_none(), "{w:#}");
 }
+
+// ---------------------------------------------------------------------------------------
+// A rank is not a proof (2026-12-04)
+
+/// "(100% of top)" read like a confidence: the top hit looked 100 % right. The number is
+/// only how close a block sits to the question, relative to the best one. Calibrated against
+/// the state before: the line said "% of top" and nothing said what the number was not.
+#[test]
+fn a_hit_shows_its_rank_and_recall_says_rank_is_not_evidence() {
+    let cb = Cb::new();
+    cb.write("2", "stand", "wolfpack wurde abgeschaltet.");
+    let out = cb.run(&["recall", "wolfpack"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    let first = text.lines().next().unwrap_or_default();
+    assert!(
+        first.contains("(rank 100%)"),
+        "rank on the hit line: {text}"
+    );
+    assert!(!text.contains("of top"), "{text}");
+    let last = text.lines().last().unwrap_or_default();
+    assert!(
+        last.starts_with("rank = closeness to the question, not evidence"),
+        "the closing line says what rank is not: {text}"
+    );
+    // No hits, no closing line: nothing was ranked.
+    let none = cb.run(&["recall", "zzqqxx-nichts"]);
+    assert!(!String::from_utf8_lossy(&none.stdout).contains("not evidence"));
+}
+
+/// Two notes that say the same and are not linked: recall names the pair, older first, with
+/// the command that records a replacement. Once it is recorded, the pair is not named again.
+/// Calibrated against the state before: recall had no `same_topic` and said nothing.
+#[test]
+fn recall_names_two_unlinked_notes_on_the_same_topic() {
+    let cb = Cb::new();
+    cb.install_model(1);
+    cb.write("2", "pgdata-alt", "postgres pgdata moved docker bind mount");
+    backdate(&cb, "pgdata-alt", "2026-10-01T10:00:00Z");
+    cb.ok(&["scan"]);
+    cb.write("2", "pgdata-neu", "postgres pgdata moved docker bind mount");
+    cb.write("2", "inode-notiz", "inode drift");
+
+    let v = cb.ok(&["recall", "postgres pgdata bind mount"]);
+    let pairs = v["same_topic"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no same_topic: {v:#}"));
+    assert_eq!(pairs.len(), 1, "{v:#}");
+    assert_eq!(pairs[0]["older"], "pgdata-alt");
+    assert_eq!(pairs[0]["newer"], "pgdata-neu");
+    let t = text_of(&cb.run(&["recall", "postgres pgdata bind mount"]));
+    assert!(
+        t.contains("cyberbrain invalidate pgdata-alt --by pgdata-neu"),
+        "{t}"
+    );
+
+    cb.ok(&["invalidate", "pgdata-alt", "--by", "pgdata-neu"]);
+    let after = cb.ok(&["recall", "postgres pgdata bind mount"]);
+    assert!(after.get("same_topic").is_none(), "{after:#}");
+}

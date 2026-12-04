@@ -2424,6 +2424,7 @@ impl App {
         // After the index lock is released: both take it, or the audit log, briefly.
         self.annotate_code_drift(&mut result.hits);
         self.annotate_signoffs(&mut result.hits);
+        result.same_topic = self.same_topic(&result.hits);
         // Recorded before anything is handed back, and the search fails if it cannot be.
         if self.searches_recorded() {
             let bereiche = self.hit_bereiche(&result.hits)?;
@@ -6616,6 +6617,7 @@ fn normalise_link_target(name: &str) -> String {
 mod access_log;
 mod anchoring;
 mod embed_bench;
+mod same_topic;
 mod signoff;
 pub use anchoring::{AnchorRequest, AnchoredFinding, AnchoredNote};
 pub use embed_bench::EmbedBenchReport;

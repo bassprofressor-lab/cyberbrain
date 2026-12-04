@@ -130,4 +130,30 @@ impl Index {
         out.truncate(k);
         Ok(out)
     }
+
+    /// The unit vectors stored for `citations`, keyed by citation (2026-12-04, for the
+    /// same-topic mark on recall hits). A citation without a usable vector, or an index
+    /// without an embedding profile, is simply absent: no vector, nothing to compare.
+    pub fn unit_vectors(&self, citations: &[&str]) -> Result<HashMap<String, Vec<f32>>> {
+        let mut out = HashMap::new();
+        let Some(profile) = self.embedding_profile()? else {
+            return Ok(out);
+        };
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT data FROM vectors WHERE citation = ?1")
+            .ix()?;
+        for c in citations {
+            if out.contains_key(*c) {
+                continue;
+            }
+            let row = stmt.query_row([c], |r| r.get::<_, Vec<u8>>(0));
+            let Ok(bytes) = row else { continue };
+            let mut v = decode(&bytes)?;
+            if v.len() == profile.dim && normalize(&mut v) {
+                out.insert((*c).to_string(), v);
+            }
+        }
+        Ok(out)
+    }
 }

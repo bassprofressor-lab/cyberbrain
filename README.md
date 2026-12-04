@@ -59,7 +59,7 @@ with a head anchor kept outside the store.
 
 ```console
 $ cyberbrain recall 'postgres data directory'
-1. r2-867ef2a8cd01  r2  pg18-moves-pgdata  (100% of top)
+1. r2-867ef2a8cd01  r2  pg18-moves-pgdata  (rank 100%)
      # PostgreSQL 18 moves PGDATA
      The official `postgres:18` image puts the data directory at
      `/var/lib/postgresql/18/docker` instead of `/var/lib/postgresql/data` ...
@@ -245,7 +245,7 @@ code moved:
 $ cyberbrain write --ring 2 --kind bug --name carry-guard --anchor backend/routes/exchange.py:120 \
     --body 'exchange.py refuses `carry` unless it is in ENGINES_WAEHLBAR'
 $ cyberbrain recall carry
-1. r2-…  ring 2  carry-guard  2026-11-13  (100% of top)
+1. r2-…  ring 2  carry-guard  2026-11-13  (rank 100%)
      ↳ code changed since 2026-11-13: backend/routes/exchange.py:120; re-verify before relying on this
 $ cyberbrain anchor carry-guard          # checked it again: renew the hash
 ```

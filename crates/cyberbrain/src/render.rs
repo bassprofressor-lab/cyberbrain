@@ -224,7 +224,7 @@ pub fn recall(r: &RecallResult) -> String {
             .unwrap_or_default();
         let _ = writeln!(
             s,
-            "{}. {}  {}  {}{place}{date}  ({:.0}% of top){replaced}{expired}{pending}{outside}{checked}",
+            "{}. {}  {}  {}{place}{date}  (rank {:.0}%){replaced}{expired}{pending}{outside}{checked}",
             i + 1,
             h.citation,
             h.ring,
@@ -257,8 +257,29 @@ pub fn recall(r: &RecallResult) -> String {
             c.winner, c.loser, c.reason
         );
     }
+    for p in &r.same_topic {
+        let _ = writeln!(
+            s,
+            "SAME TOPIC ({:.0}% alike), neither marked as replacing the other: {} ({}) and the newer {} ({}). Read both; if the newer replaces it: cyberbrain invalidate {} --by {}",
+            p.cosine * 100.0,
+            p.older,
+            p.older_citation,
+            p.newer,
+            p.newer_citation,
+            p.older,
+            p.newer
+        );
+    }
     for c in &r.caveats {
         let _ = writeln!(s, "caveat: {c}");
+    }
+    // Last, so the first line stays a hit line. A rank is how close a block sits to the
+    // question next to the best one: a well-matching block can still be stale or wrong.
+    if !r.hits.is_empty() {
+        let _ = writeln!(
+            s,
+            "rank = closeness to the question, not evidence: trust [checked], [superseded], [invalid] over it"
+        );
     }
     s
 }

@@ -280,6 +280,15 @@ export interface Conflict {
   reason: string;
 }
 
+/** Two hits nearly alike with no supersession between them (`cyberbrain_core::SameTopic`). */
+export interface SameTopic {
+  older: string;
+  older_citation: Citation;
+  newer: string;
+  newer_citation: Citation;
+  cosine: number;
+}
+
 /**
  * GET /api/v1/recall?q=…&n=8&ring=2 → 200 RecallResult (`wire::RecallResult`).
  * 400 if `q` is empty or `n` is outside 1..=100.
@@ -287,6 +296,8 @@ export interface Conflict {
 export interface RecallResult {
   hits: Hit[];
   conflicts: Conflict[];
+  /** Absent when empty. */
+  same_topic?: SameTopic[];
   /** Checks that were skipped and why. Rendered verbatim; never empty out of politeness. */
   caveats: string[];
   /** `lexical` when a caveat says the semantic half did not run; `hybrid` otherwise. */
