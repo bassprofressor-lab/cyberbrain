@@ -35,8 +35,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
   `evidence_checked`, after `anchors`, so notes without them stay byte for byte as they were.
   Recall marks a hit whose note names a source, `[evidence: <first> (+N), checked …]`, and ends
   with one line counting the hits that name none; JSON hits carry `evidence` and
-  `evidence_checked` only when set. An edit that does not name sources keeps them. Also in MCP
-  `write`, `/api/v1/recall` and the UI's types; sources pass the same PII refusal as tags. A
+  `evidence_checked` only when set. An edit that does not name sources keeps them;
+  `--clear-evidence` (MCP `clear_evidence`, HTTP `front.evidence: []`) removes them. Also in MCP
+  `write`, `/api/v1/recall`, `/api/v1/notes` and the UI's types; sources pass the same PII refusal as tags. A
   write with evidence stays in the calling process rather than going through a running daemon,
   whose protocol does not carry the fields.
 - **Index schema 8.** Two columns on `notes`; an index of schema 7 migrates in place on open

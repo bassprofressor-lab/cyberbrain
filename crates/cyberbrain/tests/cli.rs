@@ -6486,3 +6486,48 @@ fn recall_names_two_unlinked_notes_on_the_same_topic() {
     let after = cb.ok(&["recall", "postgres pgdata bind mount"]);
     assert!(after.get("same_topic").is_none(), "{after:#}");
 }
+
+/// `--clear-evidence` removes the sources and their date; nothing else does (2026-12-04).
+/// Calibrated against the state before: the flag did not exist and clap refused it.
+#[test]
+fn clear_evidence_removes_sources_and_date() {
+    let cb = Cb::new();
+    let w = |extra: &[&str]| {
+        let mut a = vec![
+            "write",
+            "--ring",
+            "2",
+            "--kind",
+            "knowledge",
+            "--name",
+            "quelle",
+            "--body",
+            "meldepflicht 24 stunden.",
+        ];
+        a.extend_from_slice(extra);
+        cb.ok(&a)
+    };
+    w(&["--evidence", "https://example.org/pm"]);
+    let head = || std::fs::read_to_string(cb.store.join("notes/r2/quelle.md")).unwrap();
+    assert!(head().contains("evidence"), "{}", head());
+    w(&["--clear-evidence"]);
+    assert!(!head().contains("evidence"), "{}", head());
+    let out = cb.run(&[
+        "write",
+        "--ring",
+        "2",
+        "--kind",
+        "knowledge",
+        "--name",
+        "quelle",
+        "--body",
+        "x",
+        "--clear-evidence",
+        "--evidence",
+        "y",
+    ]);
+    assert!(
+        !out.status.success(),
+        "clearing and setting at once is refused"
+    );
+}

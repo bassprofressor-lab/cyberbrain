@@ -150,6 +150,9 @@ pub enum Command {
         /// to today with --evidence; alone it re-dates the sources the note already has.
         #[arg(long, value_name = "DATE", value_parser = moment)]
         evidence_checked: Option<jiff::Timestamp>,
+        /// Remove the note's sources and their check date.
+        #[arg(long, conflicts_with_all = ["evidence", "evidence_checked"])]
+        clear_evidence: bool,
         /// Run the real path with no-op writers and report what would have happened.
         #[arg(long)]
         dry_run: bool,

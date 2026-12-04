@@ -117,7 +117,8 @@ Rules:
   `evidence`. Unlike `anchors` nothing checks a source; unlike a sign-off it is not a
   person's confirmation of the text. `write --evidence` replaces the sources, defaulting
   the date to today; a write that names none keeps them; `--evidence-checked` alone re-dates
-  them. Recall marks each hit whose note names a source (`[evidence: first (+N), checked
+  them; `--clear-evidence` (MCP `clear_evidence`, HTTP `front.evidence: []`) removes both.
+  Recall marks each hit whose note names a source (`[evidence: first (+N), checked
   …]`) and says once how many hits name none. Both fields come after `anchors`, so a head
   without them is byte for byte what it was before they existed.
 - The file on disk is authoritative. The index is a cache and must be rebuildable from

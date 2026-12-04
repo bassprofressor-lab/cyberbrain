@@ -438,6 +438,10 @@ export interface NoteWriteRequest {
      */
     valid_from?: string | null;
     invalid_at?: string | null;
+    /** Sources of the statement. Absent keeps them, `[]` removes them and their date. */
+    evidence?: string[];
+    /** When they were checked; defaults to today with `evidence`. null leaves them undated. */
+    evidence_checked?: string | null;
   };
   /**
    * Optimistic concurrency: the `updated` you last saw. 409 `write-conflict` (with

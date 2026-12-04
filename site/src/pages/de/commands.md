@@ -56,6 +56,7 @@ cyberbrain write --ring <RING> --kind <ART> --name <NAME> [--body <TEXT>] [Optio
 | `--invalid-at <DATUM>` | ab wann er nicht mehr gilt; die Suche findet die Notiz weiter, herabgestuft und markiert |
 | `--evidence <QUELLE>` | worauf die Notiz beruht: eine URL, ein Dokument, `pfad@commit`; wiederholbar, ersetzt die bisherigen Quellen. Die Suche zeigt die erste. |
 | `--evidence-checked <DATUM>` | wann die Quellen zuletzt geprüft wurden; mit `--evidence` ohne Angabe heute, allein datiert es die vorhandenen neu |
+| `--clear-evidence` | entfernt die Quellen samt Prüfdatum |
 | `--force` | trotz PII-Fund schreiben, als `flagged` vermerkt |
 | `--dry-run` | den echten Ablauf ohne Schreiben durchgehen und berichten, was passieren würde |
 

@@ -860,6 +860,7 @@ fn run(cli: Cli, out: Out) -> Result<i32> {
             no_detect_anchors,
             evidence,
             evidence_checked,
+            clear_evidence,
             dry_run,
         } => {
             let body = match body {
@@ -887,7 +888,11 @@ fn run(cli: Cli, out: Out) -> Result<i32> {
                 arriving: None,
                 dry_run,
                 anchors,
-                evidence: crate::app::Evidencing::given(evidence, evidence_checked),
+                evidence: if clear_evidence {
+                    crate::app::Evidencing::cleared()
+                } else {
+                    crate::app::Evidencing::given(evidence, evidence_checked)
+                },
             };
             let code = write_note(&app, out, req)?;
             if code != 0 {

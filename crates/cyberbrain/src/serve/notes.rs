@@ -407,6 +407,10 @@ struct FrontEdits {
     /// Validity bounds, three states like `bereich`: absent keeps, `null` removes.
     valid_from: Option<Option<jiff::Timestamp>>,
     invalid_at: Option<Option<jiff::Timestamp>>,
+    /// Sources of the note: absent keeps, `[]` removes (with the date), a list replaces.
+    evidence: Option<Vec<String>>,
+    /// When they were checked; three states like `valid_from`.
+    evidence_checked: Option<Option<jiff::Timestamp>>,
 }
 
 /// `front.valid_from` / `front.invalid_at`: a date (00:00 UTC) or RFC 3339, or `null`.
@@ -514,6 +518,12 @@ fn parse_write(v: &Value) -> ApiResult<ParsedWrite> {
                     }
                     "valid_from" => front.valid_from = Some(bound(k, val)?),
                     "invalid_at" => front.invalid_at = Some(bound(k, val)?),
+                    "evidence" => {
+                        front.evidence = Some(serde_json::from_value(val.clone()).map_err(
+                            |_| bad_front("`front.evidence` must be an array of strings"),
+                        )?)
+                    }
+                    "evidence_checked" => front.evidence_checked = Some(bound(k, val)?),
                     other => {
                         return Err(bad_front(format!(
                             "`front.{other}` is not a frontmatter field a write may set"
@@ -719,7 +729,10 @@ pub async fn put_note(
                 explicit: Vec::new(),
                 detect: true,
             },
-            evidence: Default::default(),
+            evidence: crate::app::Evidencing::from_front(
+                parsed.front.evidence.clone(),
+                parsed.front.evidence_checked,
+            ),
         };
         run_write(&st, req, false, Some(cur.created), None)
     })
@@ -771,7 +784,10 @@ pub async fn post_note(
                 explicit: Vec::new(),
                 detect: true,
             },
-            evidence: Default::default(),
+            evidence: crate::app::Evidencing::from_front(
+                parsed.front.evidence.clone(),
+                parsed.front.evidence_checked,
+            ),
         };
         run_write(&st, req, true, None, None)
     })

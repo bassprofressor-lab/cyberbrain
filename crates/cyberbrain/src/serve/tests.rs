@@ -2319,3 +2319,68 @@ async fn canaries_are_counted_for_the_status_card_without_their_values() {
     assert_eq!(v["canaries"][0]["label"], "ci token");
     assert!(!v.to_string().contains(&value));
 }
+
+/// Evidence over HTTP (2026-12-04): a list sets it (checked today unless a date is given),
+/// absent keeps it, `[]` removes it with its date. Calibrated against the state before:
+/// `front.evidence` was refused with 400 `bad-frontmatter`.
+#[tokio::test]
+async fn evidence_is_set_kept_and_removed_over_http() {
+    let fx = Fx::new();
+    let (s, v) = fx
+        .call(
+            Method::POST,
+            "/api/v1/notes",
+            Some(json!({ "body": "meldepflicht 24 stunden.", "front": {
+                "name": "meldepflicht", "ring": 2, "kind": "knowledge",
+                "evidence": ["https://example.org/pm"], "evidence_checked": "2026-12-03" } })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["front"]["evidence"], json!(["https://example.org/pm"]));
+    assert_eq!(v["front"]["evidence_checked"], "2026-12-03T00:00:00Z");
+
+    let put = |front: Value| {
+        let fx = &fx;
+        async move {
+            let updated = fx.ok("/api/v1/notes/meldepflicht").await["front"]["updated"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            fx.call(
+                Method::PUT,
+                "/api/v1/notes/meldepflicht",
+                Some(json!({ "body": "meldepflicht 24 stunden, bestaetigt.",
+                    "expected_updated": updated, "front": front })),
+            )
+            .await
+        }
+    };
+    let (s, v) = put(json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(
+        v["front"]["evidence"],
+        json!(["https://example.org/pm"]),
+        "absent keeps"
+    );
+    assert_eq!(v["front"]["evidence_checked"], "2026-12-03T00:00:00Z");
+
+    let (s, v) = put(json!({ "evidence": [] })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(
+        v["front"].get("evidence").is_none_or(|e| e == &json!([])),
+        "{v}"
+    );
+    assert!(
+        v["front"]
+            .get("evidence_checked")
+            .is_none_or(Value::is_null),
+        "{v}"
+    );
+
+    let (s, v) = put(json!({ "evidence": [""] })).await;
+    assert_eq!(
+        s,
+        StatusCode::BAD_REQUEST,
+        "an empty source is refused: {v}"
+    );
+}

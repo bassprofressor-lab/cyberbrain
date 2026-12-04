@@ -416,6 +416,37 @@ impl Evidencing {
         }
     }
 
+    /// Remove the note's sources and their check date (`--clear-evidence`).
+    pub fn cleared() -> Self {
+        Self {
+            sources: Some(Vec::new()),
+            checked: None,
+        }
+    }
+
+    /// The HTTP shape (`front.evidence`, `front.evidence_checked`): a list replaces the
+    /// sources, checked today unless a date is given; `[]` removes both; absent keeps them,
+    /// and a date alone re-dates them. A `null` date with a list leaves the list undated.
+    pub fn from_front(
+        sources: Option<Vec<String>>,
+        checked: Option<Option<jiff::Timestamp>>,
+    ) -> Self {
+        match sources {
+            Some(v) if v.is_empty() => Self::cleared(),
+            Some(v) => Self {
+                checked: match checked {
+                    None => Some(today_utc()),
+                    Some(c) => c,
+                },
+                sources: Some(v),
+            },
+            None => Self {
+                sources: None,
+                checked: checked.flatten(),
+            },
+        }
+    }
+
     /// The sources and check date a written note ends up with, given what it had.
     pub fn resolve(&self, had: Option<&Frontmatter>) -> (Vec<String>, Option<jiff::Timestamp>) {
         match &self.sources {
