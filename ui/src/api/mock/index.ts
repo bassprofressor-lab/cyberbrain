@@ -36,6 +36,7 @@ import {
   type ForgetReport,
   type Frontmatter,
   type Graph,
+  type GraphNode,
   type Hit,
   type IndexStats,
   type ModelCard,
@@ -199,6 +200,12 @@ function makeNote(seed: SeedNote, tsMs: number): MockNote {
   const id = ulid(tsMs);
   const outbound = linkTargets(seed.body);
   const front = frontmatterOf({ id, name: seed.name, ring: seed.ring, kind: seed.kind, created: daysAgo(seed.created), updated: daysAgo(seed.updated), tags: seed.tags, links: outbound, retention: seed.retention, bereich: seed.bereich, pii: seed.pii ?? "none" });
+  if (seed.supersedes?.length) front.supersedes = seed.supersedes;
+  if (seed.invalidSince !== undefined) front.invalid_at = daysAgo(seed.invalidSince);
+  if (seed.evidence?.length) {
+    front.evidence = seed.evidence;
+    front.evidence_checked = daysAgo(seed.updated);
+  }
   return { front, body: seed.body, path: `notes/r${seed.ring}/${seed.name}.md`, blocks: splitBlocks(id, seed.ring, seed.body), outbound };
 }
 
@@ -856,11 +863,26 @@ export const mockClient: CyberbrainApi = {
   async graph(): Promise<Graph> {
     const names = byName();
     const g: Graph = { nodes: [], edges: [], dangling: [] };
+    // As serve/notes.rs: who replaces whom from both sides, supersession as its own edge.
+    const replacedBy = new Map<string, string>();
     for (const n of notes) {
-      g.nodes.push({ id: n.front.id, name: n.front.name, ring: n.front.ring, kind: n.front.kind, links_in: inboundOf(n.front.name).length, links_out: n.outbound.length });
+      for (const old of n.front.supersedes ?? []) {
+        const o = names.get(old);
+        if (!o) continue;
+        if (!replacedBy.has(old)) replacedBy.set(old, n.front.name);
+        g.edges.push({ from: n.front.id, to: o.front.id, kind: "supersedes" });
+      }
+    }
+    for (const n of notes) {
+      const node: GraphNode = { id: n.front.id, name: n.front.name, ring: n.front.ring, kind: n.front.kind, links_in: inboundOf(n.front.name).length, links_out: n.outbound.length, created: n.front.created, updated: n.front.updated };
+      const by = n.front.superseded_by ?? replacedBy.get(n.front.name);
+      if (by) node.superseded_by = by;
+      if (n.front.invalid_at) node.invalid_at = n.front.invalid_at;
+      if (n.front.evidence?.length) node.evidence = n.front.evidence.length;
+      g.nodes.push(node);
       for (const t of n.outbound) {
         const target = names.get(t);
-        if (target) g.edges.push({ from: n.front.id, to: target.front.id });
+        if (target) g.edges.push({ from: n.front.id, to: target.front.id, kind: "link" });
         else g.dangling.push({ from: n.front.id, to_name: t });
       }
     }

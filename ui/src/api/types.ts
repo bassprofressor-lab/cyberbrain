@@ -556,12 +556,21 @@ export interface GraphNode {
   kind: NoteKind;
   links_in: number;
   links_out: number;
+  created: string;
+  updated: string;
+  /** The note that replaces this one, from either side of the supersession. */
+  superseded_by?: string;
+  /** Since when it no longer holds. */
+  invalid_at?: string;
+  /** How many sources the note names; absent when none. */
+  evidence?: number;
 }
 
-/** `wire::GraphEdge`. */
+/** `wire::GraphEdge`. `supersedes` runs from the replacing note to the replaced one. */
 export interface GraphEdge {
   from: NoteId;
   to: NoteId;
+  kind: "link" | "supersedes";
 }
 
 /** `wire::DanglingLink`. A `[[link]]` with no target: rendered as intent, never hidden (SPEC §13.3). */

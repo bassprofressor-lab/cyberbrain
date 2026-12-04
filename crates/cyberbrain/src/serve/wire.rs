@@ -351,12 +351,36 @@ pub struct GraphNode {
     pub kind: NoteKind,
     pub links_in: usize,
     pub links_out: usize,
+    pub created: jiff::Timestamp,
+    pub updated: jiff::Timestamp,
+    /// The note that replaces this one: its own `superseded_by`, or a note whose
+    /// `supersedes` names it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invalid_at: Option<jiff::Timestamp>,
+    /// How many sources the note names (`evidence`); absent when none.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub evidence: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+/// `link` for a `[[…]]` in the body, `supersedes` from the replacing note to the replaced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EdgeKind {
+    Link,
+    Supersedes,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct GraphEdge {
     pub from: NoteId,
     pub to: NoteId,
+    pub kind: EdgeKind,
 }
 
 #[derive(Debug, Clone, Serialize)]

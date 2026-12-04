@@ -22,6 +22,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ### Added
 
+- **The graph has three views.** *Truth* draws a replacement as an arrow from the new note to
+  the old one, fades what was replaced or has expired, and marks with a ✓ the notes that name
+  their sources; "only what holds" hides the rest. *Note* shows one note's neighbourhood two
+  steps out, in rings around it, with its dates, sources, replacements and backlinks beside
+  it. *Timeline* shows the store as it stood on a day: a note appears on the day it was written
+  and fades on the day it was replaced or stopped holding. `GET /api/graph` carries what this
+  needs: `created`, `updated`, `superseded_by` (from either side of the replacement),
+  `invalid_at` and `evidence` on a node, and `kind` (`link` or `supersedes`) on an edge.
+
 - **Same topic, nobody said which replaces which.** Recall compares the stored vectors of its
   first ten hits. Two hits from different notes that are at least 0.85 alike, with neither
   replaced, expired, nor linked to the other, are named (at most two pairs), older first, with

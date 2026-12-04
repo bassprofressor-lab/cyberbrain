@@ -9,9 +9,9 @@
 use super::error::{ApiError, ApiResult};
 use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::wire::{
-    BlockRef, DanglingLink, DryRun, ForgetNote, ForgetRemoved, ForgetReport, Graph, GraphEdge,
-    GraphNode, InboundFrom, InboundLink, NoteDetail, NoteListParams, NoteSummary, OutboundLink,
-    PiiFinding, PiiHoldResolution, ResolvedTarget,
+    BlockRef, DanglingLink, DryRun, EdgeKind, ForgetNote, ForgetRemoved, ForgetReport, Graph,
+    GraphEdge, GraphNode, InboundFrom, InboundLink, NoteDetail, NoteListParams, NoteSummary,
+    OutboundLink, PiiFinding, PiiHoldResolution, ResolvedTarget,
 };
 use super::{ServeState, blocking};
 use crate::app::{App, NoteView, WriteOutcome, WriteRequest};
@@ -359,6 +359,25 @@ pub async fn graph(State(st): State<Arc<ServeState>>) -> ApiResult<Json<Graph>> 
             edges: Vec::new(),
             dangling: Vec::new(),
         };
+        // Who replaces whom, from both sides: a note's own `superseded_by`, and the
+        // `supersedes` list of the note that replaces it (a write records only that one).
+        let mut replaced_by: std::collections::HashMap<&str, &str> =
+            std::collections::HashMap::new();
+        for n in &tree.notes {
+            let f = &n.note.front;
+            for old in &f.supersedes {
+                if let Some(o) = tree.by_name(old) {
+                    replaced_by
+                        .entry(o.note.front.name.as_str())
+                        .or_insert(&f.name);
+                    g.edges.push(GraphEdge {
+                        from: f.id,
+                        to: o.note.front.id,
+                        kind: EdgeKind::Supersedes,
+                    });
+                }
+            }
+        }
         for n in &tree.notes {
             let f = &n.note.front;
             g.nodes.push(GraphNode {
@@ -368,12 +387,21 @@ pub async fn graph(State(st): State<Arc<ServeState>>) -> ApiResult<Json<Graph>> 
                 kind: f.kind,
                 links_in: tree.inbound_of(&f.name).len(),
                 links_out: n.targets.len(),
+                created: f.created,
+                updated: f.updated,
+                superseded_by: f
+                    .superseded_by
+                    .clone()
+                    .or_else(|| replaced_by.get(f.name.as_str()).map(|s| s.to_string())),
+                invalid_at: f.invalid_at,
+                evidence: f.evidence.len(),
             });
             for t in &n.targets {
                 match tree.by_name(t) {
                     Some(to) => g.edges.push(GraphEdge {
                         from: f.id,
                         to: to.note.front.id,
+                        kind: EdgeKind::Link,
                     }),
                     None => g.dangling.push(DanglingLink {
                         from: f.id,

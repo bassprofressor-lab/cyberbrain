@@ -8,6 +8,7 @@ import { useShortcuts } from "@/lib/keys";
 import { href, navigate } from "@/lib/router";
 import { useAsync } from "@/lib/useAsync";
 import { Simulation, type SimEdge, type SimNode } from "@/graph/force";
+import { neighbourhood, radialLayout, relations, staleSince, timeRange, type GraphView } from "@/graph/views";
 
 interface View {
   x: number;
@@ -21,26 +22,41 @@ function cssVar(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
-function buildSim(g: Graph, rings: Set<Ring>, showDangling: boolean, hideIsolated: boolean): Simulation {
+const day = (t: number) => new Date(t).toISOString().slice(0, 10);
+
+interface BuildOpts {
+  /** Truth view: leave out what no longer holds. */
+  onlyValid: boolean;
+  /** Note view: only these ids (with their distance from the centre). */
+  only: Map<string, number> | null;
+  stale: Map<string, number>;
+}
+
+function buildSim(g: Graph, rings: Set<Ring>, showDangling: boolean, hideIsolated: boolean, o: BuildOpts): Simulation {
   const degree = new Map<string, number>();
   for (const e of g.edges) {
     degree.set(e.from, (degree.get(e.from) ?? 0) + 1);
     degree.set(e.to, (degree.get(e.to) ?? 0) + 1);
   }
   if (showDangling) for (const d of g.dangling) degree.set(d.from, (degree.get(d.from) ?? 0) + 1);
-  const keep = g.nodes.filter((n) => rings.has(n.ring) && (!hideIsolated || (degree.get(n.id) ?? 0) > 0));
+  const keep = g.nodes.filter((n) => {
+    if (o.only) return o.only.has(n.id);
+    if (o.onlyValid && o.stale.has(n.id)) return false;
+    return rings.has(n.ring) && (!hideIsolated || (degree.get(n.id) ?? 0) > 0);
+  });
   const index = new Map<string, number>();
   const nodes: SimNode[] = keep.map((n, i) => {
     index.set(n.id, i);
-    return { id: n.id, name: n.name, ring: n.ring, layer: n.ring, kind: n.kind, degree: degree.get(n.id) ?? 0, dangling: false, x: 0, y: 0, vx: 0, vy: 0, fixed: false };
+    const created = Date.parse(n.created);
+    return { id: n.id, name: n.name, ring: n.ring, layer: n.ring, kind: n.kind, degree: degree.get(n.id) ?? 0, dangling: false, x: 0, y: 0, vx: 0, vy: 0, fixed: false, created: Number.isNaN(created) ? undefined : created, stale: o.stale.get(n.id), evidence: n.evidence ?? 0 };
   });
   const edges: SimEdge[] = [];
   for (const e of g.edges) {
     const s = index.get(e.from);
     const t = index.get(e.to);
-    if (s !== undefined && t !== undefined) edges.push({ s, t, intent: false });
+    if (s !== undefined && t !== undefined) edges.push({ s, t, intent: false, supersedes: e.kind === "supersedes" });
   }
-  if (showDangling) {
+  if (showDangling && !o.only) {
     const intentIndex = new Map<string, number>();
     for (const d of g.dangling) {
       const s = index.get(d.from);
@@ -63,6 +79,10 @@ export function GraphScreen() {
   const [rings, setRings] = useState<Set<Ring>>(new Set([0, 1, 2, 3, 4]));
   const [showDangling, setShowDangling] = useState(true);
   const [hideIsolated, setHideIsolated] = useState(false);
+  const [view, setView] = useState<GraphView>("truth");
+  const [onlyValid, setOnlyValid] = useState(false);
+  const [timeAt, setTimeAt] = useState<number | null>(null);
+  const [playing, setPlaying] = useState(false);
   const t = useT();
   const [labels, setLabels] = useState<"auto" | "all" | "none">("auto");
   const [query, setQuery] = useState("");
@@ -76,13 +96,51 @@ export function GraphScreen() {
   const rafRef = useRef(0);
   const dragRef = useRef<{ node: SimNode | null; sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null);
 
+  const stale = useMemo(() => (g.data ? staleSince(g.data) : new Map<string, number>()), [g.data]);
+  const range = useMemo(() => (g.data ? timeRange(g.data) : null), [g.data]);
+  // The note view lays out around the selection; the other views do not depend on it, so a
+  // click there must not rebuild the layout.
+  const center = view === "note" && selected && !selected.startsWith("intent:") ? selected : null;
+
   const sim = useMemo(() => {
     if (!g.data) return null;
-    const s = buildSim(g.data, rings, showDangling, hideIsolated);
-    s.settle(260);
+    const only = center ? neighbourhood(g.data, center, 2) : null;
+    const s = buildSim(g.data, rings, showDangling, hideIsolated, { onlyValid: view === "truth" && onlyValid, only, stale });
+    if (only) {
+      const pos = radialLayout(only, (id) => s.nodes.find((n) => n.id === id)?.name ?? id);
+      for (const n of s.nodes) {
+        const p = pos.get(n.id);
+        if (p) Object.assign(n, { x: p.x, y: p.y, vx: 0, vy: 0, fixed: true, hop: only.get(n.id) });
+      }
+      s.alpha = 0;
+    } else s.settle(260);
     return s;
-  }, [g.data, rings, showDangling, hideIsolated]);
+  }, [g.data, rings, showDangling, hideIsolated, view, onlyValid, center, stale]);
   simRef.current = sim;
+
+  // The time axis starts at its last day, the store as it is now.
+  const at = view === "time" && range ? Math.min(range[1], Math.max(range[0], timeAt ?? range[1])) : null;
+  useEffect(() => {
+    if (!playing || !range) return;
+    const span = range[1] - range[0];
+    let last = performance.now();
+    let raf = 0;
+    const step = (now: number) => {
+      const dt = now - last;
+      last = now;
+      let done = false;
+      setTimeAt((v) => {
+        const from = v === null || v >= range[1] ? range[0] : v;
+        const next = from + (span / 12000) * dt; // the whole store in twelve seconds
+        if (next >= range[1]) done = true;
+        return Math.min(range[1], next);
+      });
+      if (done) setPlaying(false);
+      else raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, range]);
 
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -91,7 +149,7 @@ export function GraphScreen() {
   }, [query, sim]);
 
   const neighbours = useMemo(() => {
-    if (!sim || !selected) return null;
+    if (!sim || !selected || center) return null;
     const set = new Set<string>([selected]);
     const idx = sim.nodes.findIndex((n) => n.id === selected);
     for (const e of sim.edges) {
@@ -99,7 +157,7 @@ export function GraphScreen() {
       if (e.t === idx) set.add((sim.nodes[e.s] as SimNode).id);
     }
     return set;
-  }, [sim, selected]);
+  }, [sim, selected, center]);
 
   const fit = useCallback(() => {
     const c = canvasRef.current;
@@ -144,14 +202,18 @@ export function GraphScreen() {
     const faint = cssVar("--fg-faint");
     const bg = cssVar("--bg");
     const focus = cssVar("--focus");
+    const warn = cssVar("--warn");
+    const ok = cssVar("--ok");
+    const shown = (n: SimNode) => at === null || n.created === undefined || n.created <= at;
+    const gone = (n: SimNode) => n.stale !== undefined && (at === null || n.stale <= at);
 
     ctx.save();
     ctx.translate(v.x, v.y);
     ctx.scale(v.k, v.k);
 
-    // Ring guides.
+    // Ring guides; the note view has its own rings, by distance, and draws none.
     ctx.lineWidth = 1 / v.k;
-    for (let r = 0; r <= 5; r++) {
+    for (let r = 0; r <= (view === "note" ? -1 : 5); r++) {
       ctx.beginPath();
       ctx.arc(0, 0, s.radiusBase + r * s.radiusStep, 0, Math.PI * 2);
       ctx.strokeStyle = line;
@@ -168,7 +230,35 @@ export function GraphScreen() {
     for (const e of s.edges) {
       const p = s.nodes[e.s] as SimNode;
       const q = s.nodes[e.t] as SimNode;
+      if (!shown(p) || !shown(q)) continue;
       const faded = dim(p.id) || dim(q.id);
+      if (e.supersedes) {
+        // Replacement: an arrow from the new note to the one it replaces, stopping short of it.
+        const dx = q.x - p.x,
+          dy = q.y - p.y,
+          len = Math.hypot(dx, dy) || 1;
+        const ux = dx / len,
+          uy = dy / len;
+        const stop = 9 / Math.sqrt(v.k);
+        const tx = q.x - ux * stop,
+          ty = q.y - uy * stop;
+        const head = 7 / v.k;
+        ctx.globalAlpha = faded ? 0.12 : 0.95;
+        ctx.strokeStyle = warn;
+        ctx.fillStyle = warn;
+        ctx.lineWidth = 1.8 / v.k;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(tx - ux * head - uy * head * 0.55, ty - uy * head + ux * head * 0.55);
+        ctx.lineTo(tx - ux * head + uy * head * 0.55, ty - uy * head - ux * head * 0.55);
+        ctx.closePath();
+        ctx.fill();
+        continue;
+      }
       ctx.beginPath();
       ctx.moveTo(p.x, p.y);
       ctx.lineTo(q.x, q.y);
@@ -186,10 +276,12 @@ export function GraphScreen() {
     ctx.font = `500 ${fontPx}px Geist, system-ui, sans-serif`;
     ctx.textBaseline = "middle";
     for (const n of s.nodes) {
+      if (!shown(n)) continue;
       const faded = dim(n.id);
+      const old = gone(n);
       const r = (n.dangling ? 3.5 : 4 + Math.min(6, Math.sqrt(n.degree) * 1.2)) / Math.sqrt(v.k);
       const col = n.dangling ? faint : (ringColor[n.ring] as string);
-      ctx.globalAlpha = faded ? 0.18 : 1;
+      ctx.globalAlpha = faded ? 0.18 : old ? 0.3 : 1;
       ctx.beginPath();
       switch (n.dangling ? 5 : n.ring) {
         case 0:
@@ -229,6 +321,21 @@ export function GraphScreen() {
           ctx.stroke();
           ctx.setLineDash([]);
       }
+      // A note that names its sources: a small mark at its upper right (the outline styles
+      // already say ring 3 and 4, so evidence gets its own sign).
+      // A tick with a halo in the page colour, since --ok and the ring-2 green are close.
+      if (view !== "time" && (n.evidence ?? 0) > 0) {
+        const fs = 10 / Math.sqrt(v.k);
+        ctx.save();
+        ctx.font = `700 ${fs}px Geist, system-ui, sans-serif`;
+        ctx.globalAlpha = faded ? 0.18 : 1;
+        ctx.lineWidth = 3 / v.k;
+        ctx.strokeStyle = bg;
+        ctx.strokeText("✓", n.x + r * 0.6, n.y - r * 1.1);
+        ctx.fillStyle = ok;
+        ctx.fillText("✓", n.x + r * 0.6, n.y - r * 1.1);
+        ctx.restore();
+      }
       if (n.id === selected || n.id === hover?.node.id) {
         ctx.beginPath();
         ctx.arc(n.x, n.y, r + 4 / v.k, 0, Math.PI * 2);
@@ -236,15 +343,15 @@ export function GraphScreen() {
         ctx.strokeStyle = focus;
         ctx.stroke();
       }
-      const showLabel = labels === "all" || n.id === selected || n.id === hover?.node.id || (matches && matches.has(n.id)) || (neighbours && neighbours.has(n.id)) || (labels === "auto" && (n.degree >= LABEL_MIN_DEGREE || v.k > 1.8 || n.ring <= 1));
+      const showLabel = labels === "all" || (center !== null && labels !== "none" && (n.hop ?? 2) <= 1) || n.id === selected || n.id === hover?.node.id || (matches && matches.has(n.id)) || (neighbours && neighbours.has(n.id)) || (labels === "auto" && (n.degree >= LABEL_MIN_DEGREE || v.k > 1.8 || n.ring <= 1));
       if (showLabel && !faded) {
         ctx.fillStyle = n.dangling ? faint : fg;
-        ctx.globalAlpha = n.dangling ? 0.8 : 0.92;
+        ctx.globalAlpha = n.dangling ? 0.8 : old ? 0.45 : 0.92;
         ctx.fillText(n.dangling ? `${n.name} ?` : n.name, n.x + r + 3 / v.k, n.y);
       }
     }
     ctx.restore();
-  }, [matches, neighbours, selected, hover, labels]);
+  }, [matches, neighbours, selected, hover, labels, view, at, center]);
 
   // `draw` is rebuilt whenever hover, selection or labels change. The loop reads it through
   // a ref so that a repaint never restarts the effect below, which would call fit() and throw
@@ -372,7 +479,8 @@ export function GraphScreen() {
     if (!d.moved) {
       const { px, py } = local(e);
       const n = nodeAt(px, py);
-      setSelected(n ? n.id : null);
+      // In the note view an empty click keeps the note; leaving it is the × or Escape.
+      if (n || view !== "note") setSelected(n ? n.id : null);
     }
   };
   const onDouble = (e: React.MouseEvent) => {
@@ -416,6 +524,8 @@ export function GraphScreen() {
   };
 
   const selNode = sim?.nodes.find((n) => n.id === selected) ?? null;
+  const selData = selNode && g.data ? (g.data.nodes.find((n) => n.id === selNode.id) ?? null) : null;
+  const rel = useMemo(() => (g.data && selData ? relations(g.data, selData.id) : null), [g.data, selData]);
   const toggleRing = (r: Ring) =>
     setRings((s) => {
       const x = new Set(s);
@@ -453,6 +563,37 @@ export function GraphScreen() {
     <div className="flex flex-col h-full">
       <div className="px-5 pt-5 bg-surface">
         <PageHeader icon="graph" title={t.nav.graph} sub={counts ? <span className="tnum">{t.graph.counts(counts)}</span> : null} />
+      </div>
+      <div className="px-5 py-2 border-b bg-surface flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+        <div className="seg" role="tablist" aria-label={t.graph.viewAria}>
+          {(["truth", "note", "time"] as GraphView[]).map((v) => (
+            <button key={v} role="tab" aria-selected={view === v} className={`seg-item ${view === v ? "is-on" : ""}`} onClick={() => {
+                setView(v);
+                setPlaying(false);
+                // A selection belongs to the view it was made in; carried over it dims the
+                // whole time axis to one neighbourhood.
+                if (v !== "note") setSelected(null);
+              }}>
+              {t.graph.views[v]}
+            </button>
+          ))}
+        </div>
+        {view === "truth" ? (
+          <label className="inline-flex items-center gap-1.5 text-fg-muted cursor-pointer">
+            <input type="checkbox" checked={onlyValid} onChange={(e) => setOnlyValid(e.target.checked)} /> {t.graph.onlyValid}
+          </label>
+        ) : null}
+        {view === "note" && !center ? <span className="text-fg-muted">{t.graph.notePick}</span> : null}
+        {view === "time" && range && at !== null ? (
+          <div className="flex items-center gap-2 flex-1 min-w-[16rem]">
+            <button className="btn btn-sm" onClick={() => setPlaying((p) => !p)} aria-pressed={playing}>
+              {playing ? t.graph.pause : t.graph.play}
+            </button>
+            <span className="tnum text-fg-faint text-xs">{day(range[0])}</span>
+            <input type="range" className="flex-1" min={range[0]} max={range[1]} step={86400000} value={at} onChange={(e) => (setPlaying(false), setTimeAt(Number(e.target.value)))} aria-label={t.graph.timeAria} aria-valuetext={day(at)} />
+            <span className="tnum font-mono text-sm">{day(at)}</span>
+          </div>
+        ) : null}
       </div>
       <div className="px-5 py-3 border-b bg-surface flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
         <input ref={searchRef} className="input w-52" placeholder={t.graph.findPlaceholder} value={query} onChange={(e) => setQuery(e.target.value)} aria-label={t.graph.findAria} />
@@ -533,7 +674,7 @@ export function GraphScreen() {
           </div>
         ) : null}
         {selNode ? (
-          <div className="absolute right-3 top-3 dialog w-64 p-3 text-sm">
+          <div className="absolute right-3 top-3 dialog w-72 p-3 text-sm">
             <div className="flex items-center gap-2">
               {selNode.dangling ? <Pill>{t.common.intent}</Pill> : <RingBadge ring={selNode.ring} showName />}
               <button className="ml-auto btn btn-ghost btn-sm btn-icon" onClick={() => setSelected(null)} aria-label={t.graph.clearSelection}>
@@ -542,6 +683,49 @@ export function GraphScreen() {
             </div>
             <div className="mt-1.5 font-mono break-words">{selNode.name}</div>
             <div className="mt-1 text-xs text-fg-muted">{selNode.dangling ? t.graph.selDangling(selNode.degree) : t.graph.selNode(selNode.kind, selNode.degree)}</div>
+            {selData ? (
+              <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs">
+                <dt className="text-fg-faint">{t.graph.created}</dt>
+                <dd className="tnum">{selData.created.slice(0, 10)}</dd>
+                <dt className="text-fg-faint">{t.graph.updated}</dt>
+                <dd className="tnum">{selData.updated.slice(0, 10)}</dd>
+                <dt className="text-fg-faint">{t.graph.evidenceLabel}</dt>
+                <dd style={{ color: selData.evidence ? "var(--ok)" : undefined }}>{selData.evidence ? t.graph.evidence(selData.evidence) : t.graph.noEvidence}</dd>
+                {selData.invalid_at ? (
+                  <>
+                    <dt className="text-fg-faint">{t.graph.invalidSince}</dt>
+                    <dd className="tnum" style={{ color: "var(--warn)" }}>{selData.invalid_at.slice(0, 10)}</dd>
+                  </>
+                ) : null}
+              </dl>
+            ) : null}
+            {rel ? (
+              <div className="mt-2 space-y-1.5 text-xs max-h-64 overflow-auto scroll-thin">
+                {(
+                  [
+                    [t.graph.replacedBy, rel.replacedBy ? [rel.replacedBy] : [], "var(--warn)"],
+                    [t.graph.replaces, rel.replaces, "var(--warn)"],
+                    [t.graph.linksIn(rel.linksIn.length), rel.linksIn, undefined],
+                    [t.graph.linksOut(rel.linksOut.length), rel.linksOut, undefined],
+                  ] as const
+                ).map(([label, list, color]) =>
+                  list.length ? (
+                    <div key={label}>
+                      <div className="text-fg-faint" style={{ color }}>{label}</div>
+                      <ul>
+                        {list.map((n) => (
+                          <li key={n.id}>
+                            <button type="button" className="link font-mono text-left break-all" onClick={() => setSelected(n.id)}>
+                              {n.name}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null,
+                )}
+              </div>
+            ) : null}
             {!selNode.dangling ? (
               <div className="mt-2 flex gap-1.5">
                 <a className="btn btn-sm btn-primary" href={href("note", selNode.name)}>
@@ -562,6 +746,16 @@ export function GraphScreen() {
           ))}
           <span className="inline-flex items-center gap-1">
             <span className="inline-block w-[9px] h-[9px] rounded-full border border-dashed border-fg-faint" /> {t.common.intent}
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="inline-block w-4 h-[2px]" style={{ background: "var(--warn)" }} />
+            <span style={{ color: "var(--warn)" }}>▸</span> {t.graph.legendReplaces}
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="font-bold" style={{ color: "var(--ok)" }}>✓</span> {t.graph.legendEvidence}
+          </span>
+          <span className="inline-flex items-center gap-1 opacity-40">
+            <span className="inline-block w-[9px] h-[9px] rounded-full bg-fg-muted" /> {t.graph.legendStale}
           </span>
           <span id="graph-keys" className="text-fg-faint">{t.graph.legendHint} {t.graph.keyboardHint}</span>
         </div>
