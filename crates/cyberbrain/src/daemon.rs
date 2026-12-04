@@ -277,12 +277,16 @@ pub fn write(root: &Path, actor: &Actor, req: &WriteRequest, json: bool) -> Resu
     // part of the protocol, so such a write stays local rather than arriving without it.
     // Named anchors do not travel: a write that names files stays here, where the paths
     // were resolved. Detection does (`detect_anchors`), and the daemon detects against the
-    // same project this process would.
+    // same project this process would. Evidence does not travel either: a daemon of this
+    // protocol would ignore the keys and write the note without its sources, silently, so
+    // a write that names any stays local.
     if req.body.len() > MAX_REQUEST / 2
         || req.choice.is_some()
         || req.expected_updated.is_some()
         || req.arriving.is_some()
         || !req.anchors.explicit.is_empty()
+        || req.evidence.sources.is_some()
+        || req.evidence.checked.is_some()
     {
         return Ok(Answer::Local);
     }
@@ -833,6 +837,7 @@ mod server {
                         explicit: Vec::new(),
                         detect: w.detect_anchors,
                     },
+                    evidence: Default::default(),
                 };
                 let outcome = app.write(wr)?;
                 let stdout = rendered(&outcome, req.json, crate::render_write)?;

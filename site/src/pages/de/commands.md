@@ -54,6 +54,8 @@ cyberbrain write --ring <RING> --kind <ART> --name <NAME> [--body <TEXT>] [Optio
 | `--supersedes <NAME>` | eine Notiz, die diese ersetzt; wiederholbar. Die alte wird herabgestuft und markiert, nicht geändert. |
 | `--valid-from <DATUM>` | ab wann der Inhalt gilt: `JJJJ-MM-TT` (00:00 UTC) oder RFC 3339 |
 | `--invalid-at <DATUM>` | ab wann er nicht mehr gilt; die Suche findet die Notiz weiter, herabgestuft und markiert |
+| `--evidence <QUELLE>` | worauf die Notiz beruht: eine URL, ein Dokument, `pfad@commit`; wiederholbar, ersetzt die bisherigen Quellen. Die Suche zeigt die erste. |
+| `--evidence-checked <DATUM>` | wann die Quellen zuletzt geprüft wurden; mit `--evidence` ohne Angabe heute, allein datiert es die vorhandenen neu |
 | `--force` | trotz PII-Fund schreiben, als `flagged` vermerkt |
 | `--dry-run` | den echten Ablauf ohne Schreiben durchgehen und berichten, was passieren würde |
 

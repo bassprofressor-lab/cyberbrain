@@ -364,6 +364,7 @@ pub fn plant(app: &App, kind: Kind, label: Option<&str>, ring: Ring) -> Result<P
         arriving: None,
         dry_run: false,
         anchors: crate::app::Anchoring::default(),
+        evidence: Default::default(),
     })?;
     match outcome {
         WriteOutcome::Written(_) => {}

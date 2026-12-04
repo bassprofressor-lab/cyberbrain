@@ -3542,6 +3542,167 @@ fn a_superseded_note_is_marked_and_ranked_below_its_successor() {
     );
 }
 
+/// `write --evidence` puts the sources in the head, recall carries them in JSON and names
+/// the first on the hit line, and an edit that does not mention them keeps them. A hit
+/// without a source gets no per-line mark, only the one summary line at the end.
+#[test]
+fn evidence_travels_from_write_to_recall_and_survives_an_edit() {
+    let cb = Cb::new();
+    cb.ok(&[
+        "write",
+        "--ring",
+        "2",
+        "--kind",
+        "knowledge",
+        "--name",
+        "bsi-meldepflicht",
+        "--evidence",
+        "https://www.bsi.bund.de/pm-2026-12-03",
+        "--evidence",
+        "nis2-umsetzung.md@abc1234",
+        "--evidence-checked",
+        "2026-12-03",
+        "--body",
+        "meldepflicht meldepflicht binnen 24 stunden an das BSI.",
+    ]);
+    cb.write(
+        "2",
+        "meldepflicht-gerücht",
+        "meldepflicht angeblich erst nach 72 stunden.",
+    );
+    let head = std::fs::read_to_string(cb.note_path("2", "bsi-meldepflicht")).unwrap();
+    assert!(
+        head.contains(
+            "evidence:\n- https://www.bsi.bund.de/pm-2026-12-03\n- nis2-umsetzung.md@abc1234\n"
+        ),
+        "{head}"
+    );
+    assert!(
+        head.contains("evidence_checked: 2026-12-03T00:00:00Z"),
+        "{head}"
+    );
+    let plain = std::fs::read_to_string(cb.note_path("2", "meldepflicht-gerücht")).unwrap();
+    assert!(!plain.contains("evidence"), "{plain}");
+
+    let v = cb.ok(&["recall", "meldepflicht stunden"]);
+    let hits = v["hits"].as_array().unwrap();
+    let with = hits
+        .iter()
+        .find(|h| h["note_name"] == "bsi-meldepflicht")
+        .expect("hit with evidence");
+    assert_eq!(
+        with["evidence"],
+        serde_json::json!([
+            "https://www.bsi.bund.de/pm-2026-12-03",
+            "nis2-umsetzung.md@abc1234"
+        ]),
+        "{v:#}"
+    );
+    assert_eq!(with["evidence_checked"], "2026-12-03T00:00:00Z", "{v:#}");
+    let without = hits
+        .iter()
+        .find(|h| h["note_name"] == "meldepflicht-gerücht")
+        .expect("hit without evidence");
+    assert!(without.get("evidence").is_none(), "{v:#}");
+    assert!(without.get("evidence_checked").is_none(), "{v:#}");
+
+    let out = cb.run(&["recall", "meldepflicht stunden"]);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let line_of = |name: &str| {
+        text.lines()
+            .find(|l| l.contains(name) && l.contains("% of top"))
+            .unwrap_or_else(|| panic!("no hit line for {name}:\n{text}"))
+            .to_string()
+    };
+    assert!(
+        line_of("bsi-meldepflicht")
+            .contains("[evidence: https://www.bsi.bund.de/pm-2026-12-03 (+1), checked 2026-12-03]"),
+        "{text}"
+    );
+    assert!(
+        !line_of("meldepflicht-gerücht").contains("evidence"),
+        "{text}"
+    );
+    let summary: Vec<&str> = text
+        .lines()
+        .filter(|l| l.contains("name no evidence"))
+        .collect();
+    assert_eq!(
+        summary,
+        [format!("1 of {} hits name no evidence", hits.len())],
+        "{text}"
+    );
+
+    // An edit that says nothing about sources keeps them, and their date.
+    cb.ok(&[
+        "write",
+        "--ring",
+        "2",
+        "--kind",
+        "knowledge",
+        "--name",
+        "bsi-meldepflicht",
+        "--body",
+        "meldepflicht binnen 24 stunden an das BSI, auch am wochenende.",
+    ]);
+    let head = std::fs::read_to_string(cb.note_path("2", "bsi-meldepflicht")).unwrap();
+    assert!(head.contains("- nis2-umsetzung.md@abc1234\n"), "{head}");
+    assert!(
+        head.contains("evidence_checked: 2026-12-03T00:00:00Z"),
+        "{head}"
+    );
+}
+
+/// `--evidence` without `--evidence-checked` is checked today; every hit with a source
+/// means no summary line at all; an empty source is refused.
+#[test]
+fn evidence_defaults_to_checked_today_and_an_empty_source_is_refused() {
+    let cb = Cb::new();
+    cb.ok(&[
+        "write",
+        "--ring",
+        "2",
+        "--kind",
+        "knowledge",
+        "--name",
+        "quelle-heute",
+        "--evidence",
+        "handbuch.pdf S. 12",
+        "--body",
+        "quelle quelle heute geprüft.",
+    ]);
+    let today = jiff::Timestamp::now().to_string()[..10].to_string();
+    let head = std::fs::read_to_string(cb.note_path("2", "quelle-heute")).unwrap();
+    assert!(
+        head.contains(&format!("evidence_checked: {today}T00:00:00Z")),
+        "{head}"
+    );
+    let out = cb.run(&["recall", "quelle geprüft"]);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        text.contains(&format!("[evidence: handbuch.pdf S. 12, checked {today}]")),
+        "{text}"
+    );
+    assert!(!text.contains("name no evidence"), "{text}");
+
+    let out = cb.run(&[
+        "write",
+        "--ring",
+        "2",
+        "--kind",
+        "knowledge",
+        "--name",
+        "quelle-leer",
+        "--evidence",
+        "  ",
+        "--body",
+        "leer.",
+    ]);
+    assert!(!out.status.success(), "{}", text_of(&out));
+    assert!(text_of(&out).contains("evidence"), "{}", text_of(&out));
+    assert!(!cb.note_path("2", "quelle-leer").exists());
+}
+
 /// The other side: `write --supersedes <name>` on the new note is enough, the old one
 /// need not be touched.
 #[test]

@@ -2216,6 +2216,7 @@ async fn the_review_routes_list_decide_and_record_a_quarantined_proposal() {
             arriving: None,
             dry_run: false,
             anchors: crate::app::Anchoring::default(),
+            evidence: Default::default(),
         })
         .unwrap();
     assert!(matches!(w, crate::app::WriteOutcome::Quarantined(_)));

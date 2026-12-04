@@ -222,9 +222,10 @@ pub fn recall(r: &RecallResult) -> String {
             .as_ref()
             .map(|c| format!("  [checked by {} on {}]", c.by, &c.at.to_string()[..10]))
             .unwrap_or_default();
+        let evidence = evidence_mark(h);
         let _ = writeln!(
             s,
-            "{}. {}  {}  {}{place}{date}  ({:.0}% of top){replaced}{expired}{pending}{outside}{checked}",
+            "{}. {}  {}  {}{place}{date}  ({:.0}% of top){replaced}{expired}{pending}{outside}{checked}{evidence}",
             i + 1,
             h.citation,
             h.ring,
@@ -260,7 +261,35 @@ pub fn recall(r: &RecallResult) -> String {
     for c in &r.caveats {
         let _ = writeln!(s, "caveat: {c}");
     }
+    s.push_str(&no_evidence_line(&r.hits));
     s
+}
+
+/// `  [evidence: <first source> (+N), checked YYYY-MM-DD]` for a hit whose note names its
+/// sources, nothing for one that does not: most notes predate the field, and a mark on
+/// each of them would be noise. [`no_evidence_line`] says it once instead.
+fn evidence_mark(h: &cyberbrain_core::Hit) -> String {
+    let Some(first) = h.evidence.first() else {
+        return String::new();
+    };
+    let more = match h.evidence.len() - 1 {
+        0 => String::new(),
+        n => format!(" (+{n})"),
+    };
+    let when = h
+        .evidence_checked
+        .map(|t| format!(", checked {}", &t.to_string()[..10]))
+        .unwrap_or_default();
+    format!("  [evidence: {first}{more}{when}]")
+}
+
+/// One line for all hits whose note names no source, when there is at least one.
+fn no_evidence_line(hits: &[cyberbrain_core::Hit]) -> String {
+    let without = hits.iter().filter(|h| h.evidence.is_empty()).count();
+    if without == 0 {
+        return String::new();
+    }
+    format!("{without} of {} hits name no evidence\n", hits.len())
 }
 
 /// "code changed since …" for each drifted anchor of a hit or a note.

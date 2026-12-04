@@ -104,6 +104,8 @@ pub async fn recall(
                 },
                 code_changed: h.code_changed,
                 signed_off: h.signed_off,
+                evidence: h.evidence,
+                evidence_checked: h.evidence_checked,
             });
         }
         Ok(out)

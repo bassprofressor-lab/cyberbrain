@@ -95,6 +95,8 @@ fn note(name: &str, ring: Ring, body: &str, links: &[&str]) -> Note {
             invalid_at: None,
             pii: PiiState::None,
             anchors: Vec::new(),
+            evidence: Vec::new(),
+            evidence_checked: None,
         },
         body: body.into(),
         path: PathBuf::from(format!("/nonexistent/{}/{name}.md", ring.dir())),
@@ -227,7 +229,9 @@ fn a_v4_index_migrates_and_its_notes_hold() {
         // Turn it back into what a v4 build left behind.
         ix.conn
             .execute_batch(
-                "ALTER TABLE notes DROP COLUMN valid_from;
+                "ALTER TABLE notes DROP COLUMN evidence;
+                 ALTER TABLE notes DROP COLUMN evidence_checked;
+                 ALTER TABLE notes DROP COLUMN valid_from;
                  ALTER TABLE notes DROP COLUMN invalid_at;
                  ALTER TABLE blocks DROP COLUMN locator;
                  DROP TABLE anchors;
@@ -266,7 +270,9 @@ fn a_v5_index_migrates_and_its_blocks_carry_no_locator() {
         }
         ix.conn
             .execute_batch(
-                "ALTER TABLE blocks DROP COLUMN locator;
+                "ALTER TABLE notes DROP COLUMN evidence;
+                 ALTER TABLE notes DROP COLUMN evidence_checked;
+                 ALTER TABLE blocks DROP COLUMN locator;
                  DROP TABLE anchors;
                  DROP TABLE anchor_files;
                  UPDATE meta SET value = '5' WHERE key = 'schema_version';",
@@ -2276,13 +2282,15 @@ fn a_v6_index_migrates_and_has_no_anchors() {
         }
         ix.conn
             .execute_batch(
-                "DROP TABLE anchors; DROP TABLE anchor_files;
+                "ALTER TABLE notes DROP COLUMN evidence;
+                 ALTER TABLE notes DROP COLUMN evidence_checked;
+                 DROP TABLE anchors; DROP TABLE anchor_files;
                  UPDATE meta SET value = '6' WHERE key = 'schema_version';",
             )
             .unwrap();
     }
     let ix = Index::open(&path).unwrap();
-    assert_eq!(ix.schema_version().unwrap(), 7);
+    assert_eq!(ix.schema_version().unwrap(), crate::SCHEMA_VERSION);
     assert_eq!(ix.stats().unwrap().notes, 4);
     assert_eq!(count(&ix, "SELECT count(*) FROM anchors"), 0);
     assert!(
@@ -2290,6 +2298,70 @@ fn a_v6_index_migrates_and_has_no_anchors() {
             .unwrap()
             .is_empty()
     );
+}
+
+// ----- evidence (schema v8) ----------------------------------------------------------------
+
+/// An index of v7 (no evidence columns) comes up as v8 in place: every note in it names no
+/// source, which is the truth for every note written before the field, and recall still
+/// works without a rescan.
+#[test]
+fn a_v7_index_migrates_and_its_notes_name_no_evidence() {
+    let e = HashEmbedder::new("test-v1", 256);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cyberbrain.db");
+    {
+        let mut ix = Index::open(&path).unwrap();
+        ix.set_embedding_profile(&profile_of(&e)).unwrap();
+        for n in corpus() {
+            put(&mut ix, &e, &n);
+        }
+        ix.conn
+            .execute_batch(
+                "ALTER TABLE notes DROP COLUMN evidence;
+                 ALTER TABLE notes DROP COLUMN evidence_checked;
+                 UPDATE meta SET value = '7' WHERE key = 'schema_version';",
+            )
+            .unwrap();
+    }
+    let mut ix = Index::open(&path).unwrap();
+    assert_eq!(ix.schema_version().unwrap(), 8);
+    assert_eq!(ix.stats().unwrap().notes, 4, "nothing was dropped");
+    let rec = ix.note(&id_for("pg18-moves-pgdata")).unwrap().unwrap();
+    assert!(rec.front.evidence.is_empty() && rec.front.evidence_checked.is_none());
+    let r = ix
+        .recall("bind mount inode", Some(&e), &RecallOptions::default())
+        .unwrap();
+    assert_eq!(r.hits[0].note_name, "docker-bind-mount-inode-drift");
+    assert!(
+        r.hits
+            .iter()
+            .all(|h| h.evidence.is_empty() && h.evidence_checked.is_none())
+    );
+
+    // And the new columns take what a note says from now on.
+    let mut n = corpus()
+        .into_iter()
+        .find(|n| n.front.name == "docker-bind-mount-inode-drift")
+        .unwrap();
+    n.front.evidence = vec!["https://docs.docker.com/storage/bind-mounts/".into()];
+    n.front.evidence_checked = Some("2026-12-03T00:00:00Z".parse().unwrap());
+    put(&mut ix, &e, &n);
+    let r = ix
+        .recall("bind mount inode", Some(&e), &RecallOptions::default())
+        .unwrap();
+    assert_eq!(r.hits[0].note_name, "docker-bind-mount-inode-drift");
+    assert_eq!(
+        r.hits[0].evidence,
+        ["https://docs.docker.com/storage/bind-mounts/"]
+    );
+    assert_eq!(
+        r.hits[0].evidence_checked.map(|t| t.to_string()).as_deref(),
+        Some("2026-12-03T00:00:00Z")
+    );
+    let rec = ix.note(&n.front.id).unwrap().unwrap();
+    assert_eq!(rec.front.evidence, n.front.evidence);
+    assert_eq!(rec.front.evidence_checked, n.front.evidence_checked);
 }
 
 /// Anchors follow the head: stored on upsert, replaced on the next, gone with the note.

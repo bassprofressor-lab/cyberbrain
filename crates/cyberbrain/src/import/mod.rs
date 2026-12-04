@@ -632,6 +632,7 @@ fn write_one(
         arriving: None,
         dry_run,
         anchors: crate::app::Anchoring::default(),
+        evidence: Default::default(),
     };
     Ok(match app.write(req)? {
         WriteOutcome::Written(w) => {
