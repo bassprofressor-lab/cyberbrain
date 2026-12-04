@@ -111,8 +111,7 @@ pub async fn run(
 
     // Parsed here as well as by the child, because this is the check. A line that does not
     // parse gets clap's own message, which is the one a terminal would have given.
-    let parsed = Cli::try_parse_from(std::iter::once("cyberbrain".to_string()).chain(argv.clone()))
-        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    let parsed = parse_line(argv.clone())?;
     if let Some(why) = refuse(&parsed.command) {
         return Err(ApiError::bad_request(why));
     }
@@ -171,6 +170,25 @@ struct Finished {
 
 /// Wait for the child, and kill it if it outstays [`TIMEOUT`].
 ///
+/// Parses the line on a thread with the program's own stack (`STACK_BYTES` in `main.rs`).
+///
+/// Building clap's command tree is recursive and, in a debug build, deep. The server thread has
+/// whatever stack its runtime gave it: 2 MB for a test thread, 1 MB for a Windows main thread.
+/// When `write` grew `--evidence` (0.13.0), this check overflowed the stack of the Windows test
+/// run, and with it the whole test binary. The program itself never parses on such a thread,
+/// and now this check does not either.
+fn parse_line(argv: Vec<String>) -> ApiResult<Cli> {
+    let worker = std::thread::Builder::new()
+        .name("cyberbrain-command-parse".to_string())
+        .stack_size(crate::STACK_BYTES)
+        .spawn(move || Cli::try_parse_from(std::iter::once("cyberbrain".to_string()).chain(argv)))
+        .map_err(|e| ApiError::internal(format!("could not start the parser thread: {e}")))?;
+    worker
+        .join()
+        .map_err(|_| ApiError::internal("the command line parser panicked".to_string()))?
+        .map_err(|e| ApiError::bad_request(e.to_string()))
+}
+
 /// The pipes are drained on threads of their own rather than after the wait: a child that
 /// fills a pipe nobody is reading blocks on the write, and a wait for a process that is
 /// blocked on us is a wait that never ends.
