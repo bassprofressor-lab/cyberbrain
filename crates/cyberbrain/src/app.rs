@@ -472,9 +472,9 @@ impl Evidencing {
 /// what a date typed into the head means (`moment::parse`).
 pub fn today_utc() -> jiff::Timestamp {
     let now = jiff::Timestamp::now();
-    now.to_zoned(jiff::tz::TimeZone::UTC)
+    now.to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .date()
-        .to_zoned(jiff::tz::TimeZone::UTC)
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .map(|z| z.timestamp())
         .unwrap_or(now)
 }

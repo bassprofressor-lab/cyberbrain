@@ -737,6 +737,7 @@ fn write_document(
         expected_updated: None,
         arriving: None,
         anchors: crate::app::Anchoring::default(),
+        evidence: Default::default(),
         dry_run,
     };
     let outcome = match app.write(req)? {
@@ -1070,6 +1071,7 @@ mod tests {
                 expected_updated: None,
                 arriving: None,
                 anchors: crate::app::Anchoring::default(),
+                evidence: Default::default(),
                 dry_run: false,
             })
             .unwrap();
