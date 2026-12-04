@@ -514,6 +514,7 @@ mod tests {
             arriving: None,
             anchors,
             dry_run: false,
+            evidence: Default::default(),
         })
     }
 
@@ -800,6 +801,7 @@ mod tests {
             arriving: None,
             anchors: Anchoring::default(),
             dry_run: false,
+            evidence: Default::default(),
         }
     }
 }

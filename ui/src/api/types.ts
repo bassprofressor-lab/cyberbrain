@@ -94,6 +94,10 @@ export interface Frontmatter {
   pii: PiiState;
   /** Files the note makes claims about, each hashed when anchored. Absent when none. */
   anchors?: Anchor[];
+  /** What the note says it rests on: URLs, documents, `path@commit`. Absent when none. */
+  evidence?: string[];
+  /** RFC 3339: when those sources were last checked. Only ever present with `evidence`. */
+  evidence_checked?: string;
 }
 
 /** `cyberbrain_core::Anchor`: a project-relative file and its SHA-256 when anchored. */
@@ -271,6 +275,10 @@ export interface Hit {
   code_changed?: AnchorDrift[];
   /** Present while a person's sign-off covers the note's current text. */
   signed_off?: SignOff;
+  /** What the hit's note says it rests on. Absent when it names none. */
+  evidence?: string[];
+  /** RFC 3339: when those sources were last checked. Only ever present with `evidence`. */
+  evidence_checked?: string;
 }
 
 /** `cyberbrain_core::Conflict`. */

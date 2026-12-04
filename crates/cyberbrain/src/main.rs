@@ -858,6 +858,8 @@ fn run(cli: Cli, out: Out) -> Result<i32> {
             force,
             anchors,
             no_detect_anchors,
+            evidence,
+            evidence_checked,
             dry_run,
         } => {
             let body = match body {
@@ -885,6 +887,7 @@ fn run(cli: Cli, out: Out) -> Result<i32> {
                 arriving: None,
                 dry_run,
                 anchors,
+                evidence: crate::app::Evidencing::given(evidence, evidence_checked),
             };
             let code = write_note(&app, out, req)?;
             if code != 0 {
@@ -956,6 +959,7 @@ fn run(cli: Cli, out: Out) -> Result<i32> {
                 arriving: None,
                 dry_run,
                 anchors: crate::app::Anchoring::default(),
+                evidence: Default::default(),
             };
             let code = write_note(&app, out, req)?;
             if code != 0 {
@@ -995,6 +999,7 @@ fn run(cli: Cli, out: Out) -> Result<i32> {
                 arriving: None,
                 dry_run,
                 anchors: crate::app::Anchoring::default(),
+                evidence: Default::default(),
             };
             let outcome = app.propose(req, &who)?;
             out.emit(&outcome, |o| match o {

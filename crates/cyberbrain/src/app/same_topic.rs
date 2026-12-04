@@ -134,6 +134,8 @@ mod tests {
             locator: None,
             code_changed: Vec::new(),
             signed_off: None,
+            evidence: Vec::new(),
+            evidence_checked: None,
         }
     }
 

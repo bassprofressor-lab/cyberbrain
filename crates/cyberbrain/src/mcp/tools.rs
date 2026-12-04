@@ -196,6 +196,8 @@ pub fn catalogue() -> Vec<Tool> {
                     "force": schema_prop("write", "force", json!({ "type": "boolean" })),
                     "anchors": schema_prop("write", "anchors", json!({ "type": "array", "items": { "type": "string" } })),
                     "no_detect_anchors": schema_prop("write", "no_detect_anchors", json!({ "type": "boolean" })),
+                    "evidence": schema_prop("write", "evidence", json!({ "type": "array", "items": { "type": "string" } })),
+                    "evidence_checked": schema_prop("write", "evidence_checked", json!({ "type": "string" })),
                     "dry_run": schema_prop("write", "dry_run", json!({ "type": "boolean" })),
                     "choice": {
                         "type": "string",
@@ -563,6 +565,8 @@ fn write(app: &App, raw: &Value) -> Result<Value, RpcError> {
             "force",
             "anchors",
             "no_detect_anchors",
+            "evidence",
+            "evidence_checked",
             "dry_run",
             "choice",
             "expected_updated",
@@ -622,6 +626,10 @@ fn write(app: &App, raw: &Value) -> Result<Value, RpcError> {
             explicit: a.string_list("anchors")?.unwrap_or_default(),
             detect: !a.boolean("no_detect_anchors")?.unwrap_or(false),
         },
+        evidence: crate::app::Evidencing::given(
+            a.string_list("evidence")?.unwrap_or_default(),
+            a.moment("evidence_checked")?,
+        ),
     };
     Ok(match app.write(req) {
         Ok(outcome) => {

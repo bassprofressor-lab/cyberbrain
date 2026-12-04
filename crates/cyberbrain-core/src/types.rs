@@ -200,6 +200,22 @@ pub struct Frontmatter {
     /// renders byte for byte as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub anchors: Vec<crate::anchor::Anchor>,
+    /// What the note's statement rests on: a URL, a document, `path@commit`, "BSI-PM
+    /// 03.12.2026". Free text, one source per entry. Unlike `anchors` it is not checked
+    /// against anything; it says where to look, so a reader can tell a claim with a source
+    /// from one without. Absent on every note written before the field existed. After
+    /// `anchors`, so a head without evidence renders byte for byte as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<String>,
+    /// When the sources in `evidence` were last looked at. A date `YYYY-MM-DD` in a
+    /// hand-edited head is read as 00:00 UTC, as for `valid_from`. Only meaningful with
+    /// `evidence`; a head that has it without any source is refused.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "moment::option"
+    )]
+    pub evidence_checked: Option<jiff::Timestamp>,
 }
 
 /// The moments a note's validity is bounded by (`valid_from`, `invalid_at`, `recall
@@ -304,6 +320,13 @@ pub struct Hit {
     /// signed (`cyberbrain signoff`). Absent when nobody signed or the note changed since.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed_off: Option<SignOff>,
+    /// What the note says it rests on (`evidence` in its head). Absent from the serialised
+    /// hit when the note names none, so a consumer that predates the field sees nothing new.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<String>,
+    /// When those sources were last checked (`evidence_checked`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_checked: Option<jiff::Timestamp>,
 }
 
 /// An anchored file that is no longer what the note was written against.

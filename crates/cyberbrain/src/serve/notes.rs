@@ -611,6 +611,8 @@ fn run_write(
                             .as_ref()
                             .map(|f| f.anchors.clone())
                             .unwrap_or_default(),
+                        evidence: req.evidence.resolve(before.as_ref()).0,
+                        evidence_checked: req.evidence.resolve(before.as_ref()).1,
                     },
                     body,
                     path: w.path.clone(),
@@ -717,6 +719,7 @@ pub async fn put_note(
                 explicit: Vec::new(),
                 detect: true,
             },
+            evidence: Default::default(),
         };
         run_write(&st, req, false, Some(cur.created), None)
     })
@@ -768,6 +771,7 @@ pub async fn post_note(
                 explicit: Vec::new(),
                 detect: true,
             },
+            evidence: Default::default(),
         };
         run_write(&st, req, true, None, None)
     })

@@ -227,6 +227,7 @@ mod tests {
             arriving: None,
             anchors: Anchoring::default(),
             dry_run: false,
+            evidence: Default::default(),
         })
         .unwrap();
     }

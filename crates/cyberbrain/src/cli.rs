@@ -142,6 +142,14 @@ pub enum Command {
         /// Do not anchor `path:line` references found in the body.
         #[arg(long)]
         no_detect_anchors: bool,
+        /// What the note rests on: a URL, a document, `path@commit`. Repeat for several;
+        /// replaces the sources the note had. Recall shows the first. Absent keeps them.
+        #[arg(long, value_name = "SRC")]
+        evidence: Vec<String>,
+        /// When the sources were last checked: YYYY-MM-DD (00:00 UTC) or RFC 3339. Defaults
+        /// to today with --evidence; alone it re-dates the sources the note already has.
+        #[arg(long, value_name = "DATE", value_parser = moment)]
+        evidence_checked: Option<jiff::Timestamp>,
         /// Run the real path with no-op writers and report what would have happened.
         #[arg(long)]
         dry_run: bool,

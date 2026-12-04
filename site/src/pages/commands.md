@@ -53,6 +53,8 @@ cyberbrain write --ring <RING> --kind <KIND> --name <NAME> [--body <BODY>] [opti
 | `--supersedes <NAME>` | a note this one replaces; repeatable. The old note is ranked lower and marked, not changed. |
 | `--valid-from <DATE>` | from when the content holds: `YYYY-MM-DD` (00:00 UTC) or RFC 3339 |
 | `--invalid-at <DATE>` | from when it no longer holds; recall still finds it, ranked down and marked |
+| `--evidence <SRC>` | what the note rests on: a URL, a document, `path@commit`; repeatable, replaces the sources it had. Recall shows the first. |
+| `--evidence-checked <DATE>` | when those sources were last checked; defaults to today with `--evidence`, alone it re-dates the existing ones |
 | `--force` | write despite PII findings, recorded as flagged |
 | `--dry-run` | run the real path with no-op writers and report what would happen |
 

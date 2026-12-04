@@ -384,7 +384,68 @@ pub struct WriteRequest {
     /// Which files the note is anchored to (`write --anchor`), and whether `path:line`
     /// references in the body are anchored too. Existing anchors are kept either way.
     pub anchors: Anchoring,
+    /// What the note rests on (`write --evidence`). The default keeps what the note has.
+    pub evidence: Evidencing,
     pub dry_run: bool,
+}
+
+/// What a write says about the sources of a note (`evidence`, `evidence_checked`).
+#[derive(Debug, Clone, Default)]
+pub struct Evidencing {
+    /// `None` keeps the note's sources and their check date, unless `checked` is set;
+    /// `Some` replaces both, an empty list removes them.
+    pub sources: Option<Vec<String>>,
+    /// When the sources were last looked at. With `sources` set it is taken as given,
+    /// `None` included; without, `Some` re-dates the note's existing sources.
+    pub checked: Option<jiff::Timestamp>,
+}
+
+impl Evidencing {
+    /// What a person typing `--evidence` means: these sources, checked on the given date,
+    /// or today when none is given. No sources and no date is "leave it as it is".
+    pub fn given(sources: Vec<String>, checked: Option<jiff::Timestamp>) -> Self {
+        if sources.is_empty() {
+            return Self {
+                sources: None,
+                checked,
+            };
+        }
+        Self {
+            checked: checked.or_else(|| Some(today_utc())),
+            sources: Some(sources),
+        }
+    }
+
+    /// The sources and check date a written note ends up with, given what it had.
+    pub fn resolve(&self, had: Option<&Frontmatter>) -> (Vec<String>, Option<jiff::Timestamp>) {
+        match &self.sources {
+            Some(v) => {
+                let mut out: Vec<String> = Vec::new();
+                for s in v {
+                    let s = s.trim().to_string();
+                    if !out.contains(&s) {
+                        out.push(s);
+                    }
+                }
+                (out, self.checked)
+            }
+            None => (
+                had.map(|f| f.evidence.clone()).unwrap_or_default(),
+                self.checked.or(had.and_then(|f| f.evidence_checked)),
+            ),
+        }
+    }
+}
+
+/// Today as a date, at 00:00 UTC: what `--evidence-checked` says when it is not given, and
+/// what a date typed into the head means (`moment::parse`).
+pub fn today_utc() -> jiff::Timestamp {
+    let now = jiff::Timestamp::now();
+    now.to_zoned(jiff::tz::TimeZone::UTC)
+        .date()
+        .to_zoned(jiff::tz::TimeZone::UTC)
+        .map(|z| z.timestamp())
+        .unwrap_or(now)
 }
 
 /// How a write anchors its note to code. See [`crate::anchoring`].
@@ -3302,10 +3363,25 @@ impl App {
     }
 
     fn refuse_pii_in_tags(&self, policy: &Policy, tags: &[String]) -> Result<()> {
-        if tags.is_empty() {
+        Self::refuse_pii_in_head(policy, tags, "a tag", "Tags are")
+    }
+
+    /// Evidence sources are shown in every recall as they are, like tags, and refused on
+    /// the same grounds: a URL with an e-mail address in it is personal data in plain view.
+    fn refuse_pii_in_evidence(&self, policy: &Policy, sources: &[String]) -> Result<()> {
+        Self::refuse_pii_in_head(
+            policy,
+            sources,
+            "an evidence source",
+            "Evidence sources are",
+        )
+    }
+
+    fn refuse_pii_in_head(policy: &Policy, items: &[String], one: &str, all: &str) -> Result<()> {
+        if items.is_empty() {
             return Ok(());
         }
-        let text = tags.join("\n");
+        let text = items.join("\n");
         if let WriteVerdict::Held { findings } =
             cyberbrain_policy::write_gate::check_write(policy.profile(), &text)
         {
@@ -3315,7 +3391,7 @@ impl App {
             return Err(Error::PolicyRefusal {
                 profile: format!("{:?}", policy.profile()).to_lowercase(),
                 reason: format!(
-                    "a tag carries {} ({}). Tags are indexed and shown unredacted, so they are \
+                    "{one} carries {} ({}). {all} indexed and shown unredacted, so they are \
                      refused rather than held; put it in the body, where the PII gate can hold \
                      or redact it",
                     if findings.len() == 1 {
@@ -3412,6 +3488,7 @@ impl App {
 
         // SPEC §12.4: the scan runs before any byte is written.
         self.refuse_pii_in_tags(policy, &req.tags)?;
+        self.refuse_pii_in_evidence(policy, req.evidence.sources.as_deref().unwrap_or_default())?;
         let (body, pii, redacted) = match policy.check_write(&name, &req.body)? {
             WriteVerdict::Proceed { pii, .. } => (req.body.clone(), pii, 0),
             WriteVerdict::Held { findings } => {
@@ -3459,6 +3536,8 @@ impl App {
             }
         }
         let arriving = req.arriving.clone();
+        let (evidence, evidence_checked) =
+            req.evidence.resolve(existing.as_ref().map(|n| &n.front));
         let anchors = self.anchors_for_write(
             existing
                 .as_ref()
@@ -3531,6 +3610,8 @@ impl App {
             },
             pii,
             anchors,
+            evidence,
+            evidence_checked,
         };
         let note = Note {
             front,
@@ -3861,6 +3942,7 @@ impl App {
             arriving: None,
             dry_run,
             anchors: crate::app::Anchoring::default(),
+            evidence: Default::default(),
         };
         let proposed = self.propose(req, who)?;
         Ok(SessionProposal {
@@ -3930,6 +4012,7 @@ impl App {
 
         // SPEC §12.4: the scan runs before any byte is written, here as anywhere.
         self.refuse_pii_in_tags(policy, &req.tags)?;
+        self.refuse_pii_in_evidence(policy, req.evidence.sources.as_deref().unwrap_or_default())?;
         // As in `write`: a decoy in a proposal is a use of it, whoever reads it later.
         crate::canary::guard_note(self, &name, &req.body, "propose")?;
         let (body, pii, redacted) = match policy.check_write(&name, &req.body)? {
@@ -3978,11 +4061,15 @@ impl App {
                 tags.push(t);
             }
         }
-        let replaces = match self.store.read(&name) {
-            Ok(n) => Some(n.front.updated),
+        let current = match self.store.read(&name) {
+            Ok(n) => Some(n),
             Err(Error::NoSuchNote(_)) => None,
             Err(e) => return Err(e),
         };
+        let replaces = current.as_ref().map(|n| n.front.updated);
+        // A proposal cannot say "remove": what it leaves out is kept at accept time. A new
+        // check date for the note's existing sources therefore carries those sources along.
+        let (evidence, evidence_checked) = req.evidence.resolve(current.as_ref().map(|n| &n.front));
         let note = Note {
             front: Frontmatter {
                 id: NoteId::generate(),
@@ -4001,6 +4088,8 @@ impl App {
                 invalid_at: req.invalid_at.flatten(),
                 pii,
                 anchors: Vec::new(),
+                evidence,
+                evidence_checked,
             },
             body,
             path: PathBuf::new(),
@@ -4436,6 +4525,18 @@ impl App {
                     keep.map(|f| f.anchors.clone()).unwrap_or_default()
                 } else {
                     p.anchors.clone()
+                },
+                // Sources and their check date go together: a proposal that names none
+                // keeps the note's pair, one that names some brings its own.
+                evidence: if p.evidence.is_empty() {
+                    keep.map(|f| f.evidence.clone()).unwrap_or_default()
+                } else {
+                    p.evidence.clone()
+                },
+                evidence_checked: if p.evidence.is_empty() {
+                    keep.and_then(|f| f.evidence_checked)
+                } else {
+                    p.evidence_checked
                 },
                 ..p.clone()
             },
@@ -5498,6 +5599,14 @@ impl App {
             // Validity travels with the note: an expiry declared on one machine that
             // arrived here without it would make this machine's recall say the opposite.
             let incoming_validity = sent.as_ref().map(|f| (f.valid_from, f.invalid_at));
+            // So do its sources, with the date they were checked on the other machine.
+            let incoming_evidence = match &sent {
+                Some(f) => Evidencing {
+                    sources: Some(f.evidence.clone()),
+                    checked: f.evidence_checked,
+                },
+                None => Evidencing::default(),
+            };
 
             let taken = serde_json::json!({
                 "name": name,
@@ -5530,6 +5639,7 @@ impl App {
                     }),
                     dry_run: false,
                     anchors: crate::app::Anchoring::default(),
+                    evidence: incoming_evidence,
                 };
                 // `force` is what makes an unattended pull possible at all: a hold waits for
                 // an operator, and there is none at the other end of a timer. What it must
@@ -6998,6 +7108,7 @@ mod ring_owner_tests {
             arriving: None,
             dry_run: false,
             anchors: crate::app::Anchoring::default(),
+            evidence: Default::default(),
         }
     }
 
@@ -7118,6 +7229,7 @@ mod recall_check_tests {
             arriving: None,
             dry_run: false,
             anchors: crate::app::Anchoring::default(),
+            evidence: Default::default(),
         })
         .unwrap();
     }
@@ -7261,6 +7373,7 @@ mod duplicate_tests {
             arriving: None,
             dry_run: false,
             anchors: crate::app::Anchoring::default(),
+            evidence: Default::default(),
         })
         .unwrap();
     }
@@ -7472,6 +7585,7 @@ mod session_start_size_tests {
             arriving: None,
             dry_run: false,
             anchors: crate::app::Anchoring::default(),
+            evidence: Default::default(),
         })
         .unwrap();
         let chars = crate::hook::events::startup_text(&app, crate::hook::events::Part::Whole)
@@ -7550,6 +7664,7 @@ mod session_start_size_tests {
             arriving: None,
             dry_run: false,
             anchors: crate::app::Anchoring::default(),
+            evidence: Default::default(),
         })
         .unwrap();
         let chars = crate::hook::events::startup_text(&app, crate::hook::events::Part::Whole)
@@ -7657,6 +7772,7 @@ mod index_step_tests {
             arriving: None,
             dry_run: false,
             anchors: crate::app::Anchoring::default(),
+            evidence: Default::default(),
         }
     }
 
@@ -7773,6 +7889,7 @@ mod review_tests {
             arriving: None,
             dry_run: false,
             anchors: crate::app::Anchoring::default(),
+            evidence: Default::default(),
         }
     }
 
@@ -7955,6 +8072,7 @@ mod stale_name_tests {
             arriving: None,
             dry_run: false,
             anchors: crate::app::Anchoring::default(),
+            evidence: Default::default(),
         }
     }
 
@@ -8149,6 +8267,7 @@ mod audit_key_change_tests {
             arriving: None,
             dry_run: false,
             anchors: crate::app::Anchoring::default(),
+            evidence: Default::default(),
         }
     }
 
@@ -8219,6 +8338,7 @@ mod accept_keeps_head_tests {
             arriving: None,
             dry_run: false,
             anchors: crate::app::Anchoring::default(),
+            evidence: Default::default(),
         }
     }
 
@@ -8315,6 +8435,7 @@ mod operator_decision_tests {
             arriving: None,
             dry_run: false,
             anchors: crate::app::Anchoring::default(),
+            evidence: Default::default(),
         }
     }
 
@@ -8423,6 +8544,7 @@ mod parallel_propose_tests {
                         arriving: None,
                         dry_run: false,
                         anchors: crate::app::Anchoring::default(),
+                        evidence: Default::default(),
                     };
                     barrier.wait();
                     app.propose(req, "agent").is_ok()

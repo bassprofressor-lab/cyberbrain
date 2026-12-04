@@ -158,6 +158,12 @@ pub struct Hit {
     /// A person's sign-off, while the note's text is still the one signed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signed_off: Option<cyberbrain_core::SignOff>,
+    /// What the note says it rests on; absent when it names none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<String>,
+    /// When those sources were last checked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence_checked: Option<jiff::Timestamp>,
 }
 
 #[derive(Debug, Clone, Serialize)]

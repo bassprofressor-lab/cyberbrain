@@ -934,6 +934,8 @@ mod tests {
                 invalid_at: None,
                 pii: PiiState::None,
                 anchors: Vec::new(),
+                evidence: Vec::new(),
+                evidence_checked: None,
             },
             body: "# A\n\none\n\n# B\n\ntwo\n".into(),
             path: PathBuf::from("notes/r3/n.md"),

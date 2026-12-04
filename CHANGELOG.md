@@ -29,6 +29,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
   so this works where the contradiction check is skipped. JSON: `same_topic`, absent when
   empty. Threshold from 25 everyday questions on a store of 3,400 notes: p99 of all hit pairs
   0.843, and the pairs above 0.85 were all versions of one fact.
+- **Evidence on a note.** A note can say what its statement rests on and when that was last
+  checked: `write --evidence <SRC>` (repeatable; a URL, a document, `path@commit`) and
+  `--evidence-checked <YYYY-MM-DD>` (default today). The head gains `evidence` and
+  `evidence_checked`, after `anchors`, so notes without them stay byte for byte as they were.
+  Recall marks a hit whose note names a source, `[evidence: <first> (+N), checked …]`, and ends
+  with one line counting the hits that name none; JSON hits carry `evidence` and
+  `evidence_checked` only when set. An edit that does not name sources keeps them. Also in MCP
+  `write`, `/api/v1/recall` and the UI's types; sources pass the same PII refusal as tags. A
+  write with evidence stays in the calling process rather than going through a running daemon,
+  whose protocol does not carry the fields.
+- **Index schema 8.** Two columns on `notes`; an index of schema 7 migrates in place on open
+  without a rescan. A build that knows only schema 7 refuses the migrated index: delete
+  `cyberbrain.db` and `scan --full` with it to go back.
 
 ## [0.12.3] - 2026-12-02
 

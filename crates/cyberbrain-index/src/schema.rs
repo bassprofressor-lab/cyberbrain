@@ -9,7 +9,7 @@ use cyberbrain_core::{Error, Result};
 use rusqlite::Connection;
 
 /// Version of the schema this build writes. Bump when appending to [`MIGRATIONS`].
-pub const SCHEMA_VERSION: u32 = 7;
+pub const SCHEMA_VERSION: u32 = 8;
 
 /// Migrations, applied in order. Index `i` brings the schema to version `i + 1`.
 /// Never edit a published entry; append a new one.
@@ -161,6 +161,15 @@ const MIGRATIONS: &[&str] = &[
         size     INTEGER NOT NULL,
         sha256   TEXT NOT NULL
     );
+    "#,
+    // v8: evidence — what a note says it rests on (a JSON array of free-text sources) and
+    // when those were last checked (RFC 3339, UTC). No note had either before the field
+    // existed, so the defaults are the truth for every row and no rescan is needed. As with
+    // v5 to v7, a build that knows only v7 refuses the index afterwards; the way back is to
+    // delete cyberbrain.db and `scan --full` with it.
+    r#"
+    ALTER TABLE notes ADD COLUMN evidence TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE notes ADD COLUMN evidence_checked TEXT;
     "#,
 ];
 
