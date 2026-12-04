@@ -40,7 +40,7 @@ Die letzte Zeile ist der erste ehrliche Hinweis: Es liegt noch kein Modell berei
 
 ```console
 $ cyberbrain recall 'postgres data directory'
-1. r2-6a203a50f6a4  r2  pg18-moves-pgdata  2026-10-31  (100% of top)
+1. r2-6a203a50f6a4  r2  pg18-moves-pgdata  2026-10-31  (rank 100%)
      # PostgreSQL 18 moves PGDATA
      The official `postgres:18` image puts the data directory at `/var/lib/postgresql/18/docker` instead of `/var/lib/postgresql/data`. A volume mounted at the old path stays empty.
 caveat: semantic search skipped: no embedder configured; hits are lexical only

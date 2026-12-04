@@ -409,7 +409,8 @@ impl Index {
         // where it used to be. A candidate the filter now rejects is left out quietly.
         let filtered = opts.bereich.is_some() || opts.scope.is_some();
         let mut sql = String::from(
-            "SELECT n.id, n.name, n.ring, b.text, n.updated, n.tags, b.locator, n.bereich FROM blocks b \
+            "SELECT n.id, n.name, n.ring, b.text, n.updated, n.tags, b.locator, n.bereich, \
+             n.evidence, n.evidence_checked FROM blocks b \
              JOIN notes n ON n.id = b.note_id WHERE b.citation = ?1",
         );
         let mut filter_args: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(String::new())];
@@ -435,34 +436,37 @@ impl Index {
                     r.get::<_, String>(5)?,
                     r.get::<_, Option<String>>(6)?,
                     r.get::<_, Option<String>>(7)?,
+                    r.get::<_, String>(8)?,
+                    r.get::<_, Option<String>>(9)?,
                 ))
             });
-            let (id, name, ring, text, updated, tags, locator, bereich) = match row {
-                Ok(row) => row,
-                Err(rusqlite::Error::QueryReturnedNoRows) if filtered => continue,
-                // K12 (2026-11-10): a writer in another process replaced or erased the note
-                // between the search and this read; its block went with it, in the same
-                // transaction. The whole recall failed for it ("hit vanished during recall").
-                // A block that is still there without its note is damage to the index, and
-                // that still fails loudly below.
-                Err(rusqlite::Error::QueryReturnedNoRows)
-                    if self
-                        .conn
-                        .query_row("SELECT 1 FROM blocks WHERE citation = ?1", [&cit], |_| {
-                            Ok(())
-                        })
-                        .optional()
-                        .ix()?
-                        .is_none() =>
-                {
-                    continue;
-                }
-                Err(e) => {
-                    return Err(Error::Index(format!(
-                        "hit {cit} vanished during recall: {e}"
-                    )));
-                }
-            };
+            let (id, name, ring, text, updated, tags, locator, bereich, evidence, evidence_checked) =
+                match row {
+                    Ok(row) => row,
+                    Err(rusqlite::Error::QueryReturnedNoRows) if filtered => continue,
+                    // K12 (2026-11-10): a writer in another process replaced or erased the note
+                    // between the search and this read; its block went with it, in the same
+                    // transaction. The whole recall failed for it ("hit vanished during recall").
+                    // A block that is still there without its note is damage to the index, and
+                    // that still fails loudly below.
+                    Err(rusqlite::Error::QueryReturnedNoRows)
+                        if self
+                            .conn
+                            .query_row("SELECT 1 FROM blocks WHERE citation = ?1", [&cit], |_| {
+                                Ok(())
+                            })
+                            .optional()
+                            .ix()?
+                            .is_none() =>
+                    {
+                        continue;
+                    }
+                    Err(e) => {
+                        return Err(Error::Index(format!(
+                            "hit {cit} vanished during recall: {e}"
+                        )));
+                    }
+                };
             let tags: Vec<String> = serde_json::from_str(&tags).unwrap_or_default();
             // Visibility is asked again for the same reason as the bereich: the note may
             // have changed since it was resolved at the start.
@@ -496,6 +500,8 @@ impl Index {
                     locator,
                     code_changed: Vec::new(),
                     signed_off: None,
+                    evidence: serde_json::from_str(&evidence).unwrap_or_default(),
+                    evidence_checked: evidence_checked.and_then(|t| t.parse().ok()),
                 },
                 updated: updated.parse().ok(),
             });
@@ -535,6 +541,7 @@ impl Index {
         Ok(RecallResult {
             hits,
             conflicts: Vec::new(),
+            same_topic: Vec::new(),
             caveats,
         })
     }

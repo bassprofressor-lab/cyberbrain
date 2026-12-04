@@ -2216,6 +2216,7 @@ async fn the_review_routes_list_decide_and_record_a_quarantined_proposal() {
             arriving: None,
             dry_run: false,
             anchors: crate::app::Anchoring::default(),
+            evidence: Default::default(),
         })
         .unwrap();
     assert!(matches!(w, crate::app::WriteOutcome::Quarantined(_)));
@@ -2317,4 +2318,121 @@ async fn canaries_are_counted_for_the_status_card_without_their_values() {
     assert_eq!(v["summary"]["hits"], 0);
     assert_eq!(v["canaries"][0]["label"], "ci token");
     assert!(!v.to_string().contains(&value));
+}
+
+/// Evidence over HTTP (2026-12-04): a list sets it (checked today unless a date is given),
+/// absent keeps it, `[]` removes it with its date. Calibrated against the state before:
+/// `front.evidence` was refused with 400 `bad-frontmatter`.
+#[tokio::test]
+async fn evidence_is_set_kept_and_removed_over_http() {
+    let fx = Fx::new();
+    let (s, v) = fx
+        .call(
+            Method::POST,
+            "/api/v1/notes",
+            Some(json!({ "body": "meldepflicht 24 stunden.", "front": {
+                "name": "meldepflicht", "ring": 2, "kind": "knowledge",
+                "evidence": ["https://example.org/pm"], "evidence_checked": "2026-12-03" } })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["front"]["evidence"], json!(["https://example.org/pm"]));
+    assert_eq!(v["front"]["evidence_checked"], "2026-12-03T00:00:00Z");
+
+    let put = |front: Value| {
+        let fx = &fx;
+        async move {
+            let updated = fx.ok("/api/v1/notes/meldepflicht").await["front"]["updated"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            fx.call(
+                Method::PUT,
+                "/api/v1/notes/meldepflicht",
+                Some(json!({ "body": "meldepflicht 24 stunden, bestaetigt.",
+                    "expected_updated": updated, "front": front })),
+            )
+            .await
+        }
+    };
+    let (s, v) = put(json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(
+        v["front"]["evidence"],
+        json!(["https://example.org/pm"]),
+        "absent keeps"
+    );
+    assert_eq!(v["front"]["evidence_checked"], "2026-12-03T00:00:00Z");
+
+    let (s, v) = put(json!({ "evidence": [] })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(
+        v["front"].get("evidence").is_none_or(|e| e == &json!([])),
+        "{v}"
+    );
+    assert!(
+        v["front"]
+            .get("evidence_checked")
+            .is_none_or(Value::is_null),
+        "{v}"
+    );
+
+    let (s, v) = put(json!({ "evidence": [""] })).await;
+    assert_eq!(
+        s,
+        StatusCode::BAD_REQUEST,
+        "an empty source is refused: {v}"
+    );
+}
+
+/// The graph says what the truth view draws (2026-12-04): when a note was made and last
+/// changed, who replaces it, since when it no longer holds, how many sources it names, and
+/// supersession as its own edge kind, from the new note to the old. Calibrated against the
+/// state before: nodes carried name, ring, kind and link counts only, and every edge was a
+/// link.
+#[tokio::test]
+async fn the_graph_carries_supersession_validity_and_evidence() {
+    let fx = Fx::new();
+    for front in [
+        json!({ "name": "sommer", "ring": 2, "kind": "knowledge", "invalid_at": "2026-09-10" }),
+        json!({ "name": "herbst", "ring": 2, "kind": "knowledge", "supersedes": ["sommer"],
+            "evidence": ["https://example.org/herbst"] }),
+    ] {
+        let (s, v) = fx
+            .call(
+                Method::POST,
+                "/api/v1/notes",
+                Some(json!({ "body": "regel.", "front": front })),
+            )
+            .await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+    }
+    let g = fx.ok("/api/v1/graph").await;
+    let node = |name: &str| {
+        g["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["name"] == name)
+            .unwrap_or_else(|| panic!("{name}: {g}"))
+            .clone()
+    };
+    let (sommer, herbst) = (node("sommer"), node("herbst"));
+    assert_eq!(sommer["superseded_by"], "herbst", "{g}");
+    assert_eq!(sommer["invalid_at"], "2026-09-10T00:00:00Z", "{g}");
+    assert!(sommer.get("evidence").is_none(), "{g}");
+    assert_eq!(herbst["evidence"], 1, "{g}");
+    assert!(herbst.get("superseded_by").is_none(), "{g}");
+    for n in [&sommer, &herbst] {
+        assert!(n["created"].is_string() && n["updated"].is_string(), "{g}");
+    }
+    let sup: Vec<&Value> = g["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "supersedes")
+        .collect();
+    assert_eq!(sup.len(), 1, "{g}");
+    assert_eq!(sup[0]["from"], herbst["id"]);
+    assert_eq!(sup[0]["to"], sommer["id"]);
 }

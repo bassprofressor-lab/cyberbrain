@@ -204,6 +204,7 @@ fn keep(
         // Ein Sitzungs-Snapshot beschreibt keinen Codestand: nichts verankern, nichts erkennen.
         anchors: crate::app::Anchoring::default(),
         dry_run: false,
+        evidence: Default::default(),
     };
     let written = match app.write(req.clone()) {
         Ok(WriteOutcome::Held { findings, .. }) => {

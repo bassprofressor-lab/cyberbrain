@@ -12,6 +12,47 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## [Unreleased]
 
+### Changed
+
+- **A hit shows its rank, not "% of top".** `(100% of top)` read like a confidence. The number
+  is how close a block sits to the question next to the best hit, and the line now says
+  `(rank 100%)`. A last line after the hits says that rank is not evidence and names the marks
+  that are (`[checked]`, `[superseded]`, `[invalid]`). Anything that parsed `% of top` out of
+  the text output has to follow; `--json` is unchanged (`score`).
+
+### Added
+
+- **The graph has three views.** *Truth* draws a replacement as an arrow from the new note to
+  the old one, fades what was replaced or has expired, and marks with a ✓ the notes that name
+  their sources; "only what holds" hides the rest. *Note* shows one note's neighbourhood two
+  steps out, in rings around it, with its dates, sources, replacements and backlinks beside
+  it. *Timeline* shows the store as it stood on a day: a note appears on the day it was written
+  and fades on the day it was replaced or stopped holding. `GET /api/graph` carries what this
+  needs: `created`, `updated`, `superseded_by` (from either side of the replacement),
+  `invalid_at` and `evidence` on a node, and `kind` (`link` or `supersedes`) on an edge.
+
+- **Same topic, nobody said which replaces which.** Recall compares the stored vectors of its
+  first ten hits. Two hits from different notes that are at least 0.85 alike, with neither
+  replaced, expired, nor linked to the other, are named (at most two pairs), older first, with
+  the `cyberbrain invalidate <older> --by <newer>` that records a replacement. No model runs,
+  so this works where the contradiction check is skipped. JSON: `same_topic`, absent when
+  empty. Threshold from 25 everyday questions on a store of 3,400 notes: p99 of all hit pairs
+  0.843, and the pairs above 0.85 were all versions of one fact.
+- **Evidence on a note.** A note can say what its statement rests on and when that was last
+  checked: `write --evidence <SRC>` (repeatable; a URL, a document, `path@commit`) and
+  `--evidence-checked <YYYY-MM-DD>` (default today). The head gains `evidence` and
+  `evidence_checked`, after `anchors`, so notes without them stay byte for byte as they were.
+  Recall marks a hit whose note names a source, `[evidence: <first> (+N), checked …]`, and ends
+  with one line counting the hits that name none; JSON hits carry `evidence` and
+  `evidence_checked` only when set. An edit that does not name sources keeps them;
+  `--clear-evidence` (MCP `clear_evidence`, HTTP `front.evidence: []`) removes them. Also in MCP
+  `write`, `/api/v1/recall`, `/api/v1/notes` and the UI's types; sources pass the same PII refusal as tags. A
+  write with evidence stays in the calling process rather than going through a running daemon,
+  whose protocol does not carry the fields.
+- **Index schema 8.** Two columns on `notes`; an index of schema 7 migrates in place on open
+  without a rescan. A build that knows only schema 7 refuses the migrated index: delete
+  `cyberbrain.db` and `scan --full` with it to go back.
+
 ## [0.12.3] - 2026-12-02
 
 ### Security

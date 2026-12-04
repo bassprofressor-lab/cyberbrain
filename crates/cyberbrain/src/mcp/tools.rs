@@ -196,6 +196,9 @@ pub fn catalogue() -> Vec<Tool> {
                     "force": schema_prop("write", "force", json!({ "type": "boolean" })),
                     "anchors": schema_prop("write", "anchors", json!({ "type": "array", "items": { "type": "string" } })),
                     "no_detect_anchors": schema_prop("write", "no_detect_anchors", json!({ "type": "boolean" })),
+                    "evidence": schema_prop("write", "evidence", json!({ "type": "array", "items": { "type": "string" } })),
+                    "evidence_checked": schema_prop("write", "evidence_checked", json!({ "type": "string" })),
+                    "clear_evidence": schema_prop("write", "clear_evidence", json!({ "type": "boolean" })),
                     "dry_run": schema_prop("write", "dry_run", json!({ "type": "boolean" })),
                     "choice": {
                         "type": "string",
@@ -563,12 +566,27 @@ fn write(app: &App, raw: &Value) -> Result<Value, RpcError> {
             "force",
             "anchors",
             "no_detect_anchors",
+            "evidence",
+            "evidence_checked",
+            "clear_evidence",
             "dry_run",
             "choice",
             "expected_updated",
         ],
     )?;
     let ring = a.ring("ring")?;
+    let sources = a.string_list("evidence")?.unwrap_or_default();
+    let checked = a.moment("evidence_checked")?;
+    let evidencing = if a.boolean("clear_evidence")?.unwrap_or(false) {
+        if !sources.is_empty() || checked.is_some() {
+            return Err(RpcError::invalid_params(
+                "`clear_evidence` cannot be combined with `evidence` or `evidence_checked`",
+            ));
+        }
+        crate::app::Evidencing::cleared()
+    } else {
+        crate::app::Evidencing::given(sources, checked)
+    };
     let ring = a.required("ring", ring)?;
     let kind = a.string_required("kind")?;
     let kind: NoteKind = serde_json::from_value(Value::String(kind.clone())).map_err(|_| {
@@ -622,6 +640,7 @@ fn write(app: &App, raw: &Value) -> Result<Value, RpcError> {
             explicit: a.string_list("anchors")?.unwrap_or_default(),
             detect: !a.boolean("no_detect_anchors")?.unwrap_or(false),
         },
+        evidence: evidencing,
     };
     Ok(match app.write(req) {
         Ok(outcome) => {

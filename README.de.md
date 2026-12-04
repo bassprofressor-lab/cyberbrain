@@ -59,7 +59,7 @@ neuer Store von der ersten Zeile an signiert, samt Kopf-Anker außerhalb des Sto
 
 ```console
 $ cyberbrain recall 'postgres data directory'
-1. r2-867ef2a8cd01  r2  pg18-moves-pgdata  (100% of top)
+1. r2-867ef2a8cd01  r2  pg18-moves-pgdata  (rank 100%)
      # PostgreSQL 18 moves PGDATA
      The official `postgres:18` image puts the data directory at
      `/var/lib/postgresql/18/docker` instead of `/var/lib/postgresql/data` ...
@@ -257,7 +257,7 @@ wenn sich der Code bewegt hat:
 $ cyberbrain write --ring 2 --kind bug --name carry-guard --anchor backend/routes/exchange.py:120 \
     --body 'exchange.py lehnt `carry` ab, solange es nicht in ENGINES_WAEHLBAR steht'
 $ cyberbrain recall carry
-1. r2-…  ring 2  carry-guard  2026-11-13  (100% of top)
+1. r2-…  ring 2  carry-guard  2026-11-13  (rank 100%)
      ↳ code changed since 2026-11-13: backend/routes/exchange.py:120; re-verify before relying on this
 $ cyberbrain anchor carry-guard          # neu geprüft: Hash erneuern
 ```

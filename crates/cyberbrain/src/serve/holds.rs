@@ -130,6 +130,7 @@ mod tests {
             arriving: None,
             dry_run: false,
             anchors: crate::app::Anchoring::default(),
+            evidence: Default::default(),
         }
     }
 

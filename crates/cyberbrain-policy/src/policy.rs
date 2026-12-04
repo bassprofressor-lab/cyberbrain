@@ -312,6 +312,8 @@ mod tests {
             invalid_at: None,
             pii: PiiState::Unscanned,
             anchors: Vec::new(),
+            evidence: Vec::new(),
+            evidence_checked: None,
         };
         p.record_write(&f, 120).unwrap();
         assert_eq!(sink.rows()[0].detail["scanned"], false);

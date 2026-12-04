@@ -19,7 +19,7 @@ use std::path::Path;
 const FENCE: &str = "---";
 
 /// Keys the head may contain. Anything else is a typo or a field from another tool.
-const KNOWN_KEYS: [&str; 16] = [
+const KNOWN_KEYS: [&str; 18] = [
     "id",
     "name",
     "ring",
@@ -36,6 +36,8 @@ const KNOWN_KEYS: [&str; 16] = [
     "invalid_at",
     "pii",
     "anchors",
+    "evidence",
+    "evidence_checked",
 ];
 
 /// A note file split into its two halves. `body` borrows from the input and starts after
@@ -120,7 +122,48 @@ fn validate_head(front: &Frontmatter) -> std::result::Result<(), String> {
     for a in &front.anchors {
         crate::anchor::validate(a).map_err(|why| format!("anchor {why}"))?;
     }
+    validate_evidence(&front.evidence)?;
+    if front.evidence_checked.is_some() && front.evidence.is_empty() {
+        return Err(
+            "evidence_checked is set but evidence names no source; a check of \
+                    nothing is not a check"
+                .to_string(),
+        );
+    }
     validate_validity(front.valid_from, front.invalid_at)
+}
+
+/// Most sources one note may name. A note that rests on more than this is a reading list.
+pub const MAX_EVIDENCE: usize = 32;
+/// Longest single source, in characters: room for a long URL, not for a pasted document.
+pub const MAX_EVIDENCE_CHARS: usize = 512;
+
+/// The sources in `evidence`: each non-empty, on one line, without surrounding whitespace,
+/// at most [`MAX_EVIDENCE_CHARS`] characters, and at most [`MAX_EVIDENCE`] of them.
+pub fn validate_evidence(sources: &[String]) -> std::result::Result<(), String> {
+    if sources.len() > MAX_EVIDENCE {
+        return Err(format!(
+            "evidence names {} sources; at most {MAX_EVIDENCE} are allowed",
+            sources.len()
+        ));
+    }
+    for s in sources {
+        let why = if s.trim().is_empty() {
+            Some("must not be empty".to_string())
+        } else if s.trim() != s {
+            Some("must not start or end with whitespace".to_string())
+        } else if s.chars().count() > MAX_EVIDENCE_CHARS {
+            Some(format!("must be at most {MAX_EVIDENCE_CHARS} characters"))
+        } else if s.chars().any(|c| c.is_control()) {
+            Some("must be one line without control characters".to_string())
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            return Err(format!("evidence source `{s}` {why}"));
+        }
+    }
+    Ok(())
 }
 
 /// A note cannot stop holding before it starts to: `invalid_at` must lie after
@@ -343,7 +386,8 @@ fn check_field(key: &str, value: &serde_norway::Value) -> std::result::Result<()
         "created" | "updated" => as_::<jiff::Timestamp>(value),
         "tags" | "links" | "supersedes" => as_::<Vec<String>>(value),
         "superseded_by" => as_::<Option<String>>(value),
-        "valid_from" | "invalid_at" => match value {
+        "evidence" => as_::<Vec<String>>(value),
+        "valid_from" | "invalid_at" | "evidence_checked" => match value {
             serde_norway::Value::Null => Ok(()),
             serde_norway::Value::String(s) => crate::types::moment::parse(s).map(|_| ()),
             other => Err(format!(
@@ -766,5 +810,104 @@ mod bomb_tests {
             started.elapsed()
         );
         assert!(err.to_string().contains("repetition limit"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod evidence_tests {
+    use super::*;
+
+    const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    /// A head as every note written before `evidence` has it, anchors last.
+    fn old_head() -> String {
+        format!(
+            "---\nid: 01ARZ3NDEKTSV4RRFFQ69G5FAV\nname: carry-guard\nring: 2\nkind: knowledge\n\
+             created: 2026-09-05T09:12:03Z\nupdated: 2026-09-05T09:12:03Z\ntags:\n- carry\n\
+             valid_from: 2026-09-01T00:00:00Z\npii: none\nanchors:\n- path: src/lib.rs\n  \
+             lines: 1-3\n  sha256: {SHA}\n  at: 2026-11-13T10:00:00Z\n---\n\nBody.\n"
+        )
+    }
+
+    fn p() -> &'static Path {
+        Path::new("notes/r2/carry-guard.md")
+    }
+
+    #[test]
+    fn a_head_without_evidence_renders_byte_for_byte_as_before() {
+        let text = old_head();
+        let parsed = parse(p(), &text).unwrap();
+        assert!(parsed.front.evidence.is_empty());
+        assert!(parsed.front.evidence_checked.is_none());
+        assert_eq!(render(&parsed.front, parsed.body).unwrap(), text);
+    }
+
+    #[test]
+    fn a_head_with_evidence_round_trips() {
+        let text = old_head().replace(
+            "---\n\nBody.",
+            "evidence:\n- https://www.bsi.bund.de/pm-2026-12-03\n- nis2.md@abc1234\n\
+             evidence_checked: 2026-12-03\n---\n\nBody.",
+        );
+        let first = parse(p(), &text).unwrap();
+        assert_eq!(
+            first.front.evidence,
+            ["https://www.bsi.bund.de/pm-2026-12-03", "nis2.md@abc1234"]
+        );
+        assert_eq!(
+            first.front.evidence_checked.unwrap().to_string(),
+            "2026-12-03T00:00:00Z",
+            "a date is read as 00:00 UTC, as for valid_from"
+        );
+        let rendered = render(&first.front, first.body).unwrap();
+        // After anchors, so an old head only grows at its end.
+        assert!(
+            rendered.contains(
+                "  at: 2026-11-13T10:00:00Z\nevidence:\n- https://www.bsi.bund.de/pm-2026-12-03\n\
+                 - nis2.md@abc1234\nevidence_checked: 2026-12-03T00:00:00Z\n---\n"
+            ),
+            "{rendered}"
+        );
+        let again = parse(p(), &rendered).unwrap();
+        assert_eq!(again.front, first.front);
+        assert_eq!(again.body, first.body);
+        assert_eq!(render(&again.front, again.body).unwrap(), rendered);
+    }
+
+    #[test]
+    fn bad_evidence_is_refused_on_parse_and_on_render() {
+        let front = parse(p(), &old_head()).unwrap().front;
+        let with = |sources: &[&str]| {
+            let mut f = front.clone();
+            f.evidence = sources.iter().map(|s| s.to_string()).collect();
+            f
+        };
+        let long = "x".repeat(MAX_EVIDENCE_CHARS + 1);
+        let many: Vec<String> = (0..=MAX_EVIDENCE).map(|i| format!("src-{i}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        let mut checked_alone = front.clone();
+        checked_alone.evidence_checked = Some("2026-12-03T00:00:00Z".parse().unwrap());
+        for (what, bad) in [
+            ("empty", with(&[""])),
+            ("blank", with(&["   "])),
+            ("padded", with(&[" https://a.example "])),
+            ("two lines", with(&["a\nb"])),
+            ("too long", with(&[long.as_str()])),
+            ("too many", with(&many)),
+            ("checked without sources", checked_alone),
+        ] {
+            let err = render(&bad, "Body.\n").expect_err(what);
+            assert!(err.to_string().contains("evidence"), "{what}: {err}");
+        }
+        // The same head from disk is refused by parse, naming the field.
+        let text = old_head().replace("---\n\nBody.", "evidence:\n- ''\n---\n\nBody.");
+        let err = parse(p(), &text).unwrap_err().to_string();
+        assert!(err.contains("evidence"), "{err}");
+        let text = old_head().replace("---\n\nBody.", "evidence: nis2.md\n---\n\nBody.");
+        let err = parse(p(), &text).unwrap_err().to_string();
+        assert!(err.contains("field `evidence`"), "{err}");
+        let text = old_head().replace("---\n\nBody.", "evidence_checked: gestern\n---\n\nBody.");
+        let err = parse(p(), &text).unwrap_err().to_string();
+        assert!(err.contains("field `evidence_checked`"), "{err}");
     }
 }

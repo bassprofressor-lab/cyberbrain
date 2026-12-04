@@ -88,6 +88,9 @@ anchors:                 # files the note makes claims about; optional (§3.5)
   lines: 120-140         # optional, informational
   sha256: 3f7a…          # of the whole file when anchored
   at: 2026-11-13T10:00:00Z
+evidence:                # what the statement rests on; optional (`write --evidence`)
+- https://www.bsi.bund.de/…   # free text: URL, document, `path@commit`
+evidence_checked: 2026-12-03T00:00:00Z  # when those sources were last looked at; optional
 ---
 
 Body in Markdown. Links to other notes are written [[like-this]].
@@ -107,6 +110,17 @@ Rules:
   3339 timestamp and are written back as timestamps. `invalid_at` must lie after
   `valid_from` when both are set. A note without them holds at every moment, which is what
   every note written before the fields existed says.
+- `evidence` names what the note rests on, one source per entry, free text: a URL, a
+  document, `path@commit`, "BSI-PM 03.12.2026". Each entry is one line, non-empty, without
+  surrounding whitespace, at most 512 characters; at most 32 entries. `evidence_checked`
+  says when they were last looked at, read like `valid_from`, and is refused without
+  `evidence`. Unlike `anchors` nothing checks a source; unlike a sign-off it is not a
+  person's confirmation of the text. `write --evidence` replaces the sources, defaulting
+  the date to today; a write that names none keeps them; `--evidence-checked` alone re-dates
+  them; `--clear-evidence` (MCP `clear_evidence`, HTTP `front.evidence: []`) removes both.
+  Recall marks each hit whose note names a source (`[evidence: first (+N), checked
+  …]`) and says once how many hits name none. Both fields come after `anchors`, so a head
+  without them is byte for byte what it was before they existed.
 - The file on disk is authoritative. The index is a cache and must be rebuildable from
   the files alone, with no information loss.
 
@@ -252,6 +266,7 @@ Tables (indicative, implementer may refine):
 - `blocks_fts` — FTS5 virtual table over `blocks.text`
 - `vectors(citation, dim, data BLOB)` — f32 little-endian
 - `links(from_note, to_name, resolved_note_id NULLABLE)`
+- `notes.evidence` (JSON array, `'[]'` for none) and `notes.evidence_checked` (schema v8)
 - `anchors(note_id, path, lines, sha256, at)` (schema v7) — derived from the head like
   `links`; `anchor_files(path, mtime_ns, size, sha256)` caches the hash an anchored file has
   now, so a recall reads a file only when its mtime or size moved
@@ -428,6 +443,7 @@ cyberbrain recall <query> [-n N] [--ring R] [--stand DATE] [--json]
 cyberbrain recall --id <citation>     expand a citation to its full note
 cyberbrain find <symbol>              exact line ranges from the code index
 cyberbrain write --ring R --kind K --name N [--stdin] [--valid-from D] [--invalid-at D]
+                 [--evidence SRC…] [--evidence-checked D]
 cyberbrain invalidate <name> [--at D] [--by NAME] [--clear] [--dry-run]
                                       declare a note no longer holding; one audit row
 cyberbrain anchor <name> [PATH[:LINES]…] [--remove PATH] [--dry-run]

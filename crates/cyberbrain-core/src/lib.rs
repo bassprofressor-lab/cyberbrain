@@ -28,7 +28,8 @@ pub use source::{Document, DocumentSource, Extracted, MarkdownSource};
 pub use store::{Change, Fingerprint, Store};
 pub use types::{
     AnchorDrift, Block, Conflict, DenyAllEgress, DriftState, EgressGate, EgressPurpose, Embedder,
-    Frontmatter, Hit, NewerLink, Note, NoteId, NoteKind, PiiState, RecallResult, Ring, SignOff,
+    Frontmatter, Hit, NewerLink, Note, NoteId, NoteKind, PiiState, RecallResult, Ring, SameTopic,
+    SignOff,
 };
 
 /// Provenance marker of Cyberbrain (Krynex Labs, FSL-1.1-ALv2): a string that exists only in this source.

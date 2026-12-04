@@ -158,6 +158,12 @@ pub struct Hit {
     /// A person's sign-off, while the note's text is still the one signed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signed_off: Option<cyberbrain_core::SignOff>,
+    /// What the note says it rests on; absent when it names none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<String>,
+    /// When those sources were last checked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence_checked: Option<jiff::Timestamp>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -175,6 +181,8 @@ pub struct RecallEcho {
 pub struct RecallResult {
     pub hits: Vec<Hit>,
     pub conflicts: Vec<cyberbrain_core::Conflict>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub same_topic: Vec<cyberbrain_core::SameTopic>,
     pub caveats: Vec<String>,
     pub mode: &'static str,
     pub elapsed_ms: f64,
@@ -343,12 +351,36 @@ pub struct GraphNode {
     pub kind: NoteKind,
     pub links_in: usize,
     pub links_out: usize,
+    pub created: jiff::Timestamp,
+    pub updated: jiff::Timestamp,
+    /// The note that replaces this one: its own `superseded_by`, or a note whose
+    /// `supersedes` names it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invalid_at: Option<jiff::Timestamp>,
+    /// How many sources the note names (`evidence`); absent when none.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub evidence: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+/// `link` for a `[[…]]` in the body, `supersedes` from the replacing note to the replaced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EdgeKind {
+    Link,
+    Supersedes,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct GraphEdge {
     pub from: NoteId,
     pub to: NoteId,
+    pub kind: EdgeKind,
 }
 
 #[derive(Debug, Clone, Serialize)]

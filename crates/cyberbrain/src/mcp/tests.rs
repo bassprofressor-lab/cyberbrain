@@ -613,6 +613,7 @@ async fn rings_zero_and_one_are_refused_over_mcp() {
             arriving: None,
             dry_run: false,
             anchors: crate::app::Anchoring::default(),
+            evidence: Default::default(),
         })
         .unwrap();
     let rule = root.join("notes/r0/house-rule.md");
@@ -1041,6 +1042,7 @@ fn stdout_carries_protocol_only_over_real_pipes() {
                 arriving: None,
                 dry_run: false,
                 anchors: crate::app::Anchoring::default(),
+                evidence: Default::default(),
             })
             .unwrap();
         assert!(matches!(w, crate::app::WriteOutcome::Written(_)));
@@ -1459,6 +1461,7 @@ async fn a_limited_mcp_client_leaves_a_search_row_and_cannot_read_the_log() {
                 arriving: None,
                 dry_run: false,
                 anchors: crate::app::Anchoring::default(),
+                evidence: Default::default(),
             })
             .unwrap();
     }
@@ -1622,6 +1625,7 @@ mod http_reload {
                     arriving: None,
                     dry_run: false,
                     anchors: crate::app::Anchoring::default(),
+                    evidence: Default::default(),
                 })
                 .unwrap();
         }
@@ -1702,4 +1706,53 @@ mod http_reload {
         set_clients(&root, &base, only_a);
         assert_eq!(srv.recall().await, Some(vec!["in-a".to_string()]));
     }
+}
+
+/// `clear_evidence` over MCP removes a note's sources; combined with `evidence` it is
+/// refused (2026-12-04). Calibrated against the state before: the key was unknown and
+/// refused as an unexpected argument.
+#[tokio::test]
+async fn clear_evidence_over_mcp_removes_sources() {
+    let (_d, root, app) = temp_app();
+    session(app, |mut c| async move {
+        c.init().await;
+        let w = |extra: Value| {
+            let mut a = json!({ "ring": 2, "kind": "knowledge", "name": "quelle",
+                "body": "meldepflicht 24 stunden." });
+            a.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            a
+        };
+        let r = c
+            .call(
+                "write",
+                w(json!({ "evidence": ["https://example.org/pm"] })),
+            )
+            .await;
+        assert!(r.get("isError").is_none_or(|e| e == false), "{r}");
+        let head = || std::fs::read_to_string(root.join("notes/r2/quelle.md")).unwrap();
+        assert!(head().contains("evidence"), "{}", head());
+
+        let e = c
+            .call_err(
+                "write",
+                w(json!({ "clear_evidence": true, "evidence": ["x"] })),
+            )
+            .await;
+        assert!(
+            e["message"].as_str().unwrap().contains("clear_evidence"),
+            "{e}"
+        );
+        assert!(
+            head().contains("evidence"),
+            "a refused call changes nothing"
+        );
+
+        let r = c.call("write", w(json!({ "clear_evidence": true }))).await;
+        assert!(r.get("isError").is_none_or(|e| e == false), "{r}");
+        assert!(!head().contains("evidence"), "{}", head());
+        c
+    })
+    .await;
 }

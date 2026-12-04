@@ -808,6 +808,8 @@ mod tests {
                 invalid_at: None,
                 pii: PiiState::None,
                 anchors: Vec::new(),
+                evidence: Vec::new(),
+                evidence_checked: None,
             },
             body: body.into(),
             path: PathBuf::new(),

@@ -517,9 +517,9 @@ impl Index {
         tx.execute(
             "INSERT INTO notes (id, name, ring, kind, path, created, updated, mtime_ns, size,
                                 hash, tags, bereich, retention, pii, supersedes, superseded_by,
-                                valid_from, invalid_at)
+                                valid_from, invalid_at, evidence, evidence_checked)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                     ?17, ?18)
+                     ?17, ?18, ?19, ?20)
              ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name, ring = excluded.ring, kind = excluded.kind,
                 path = excluded.path, created = excluded.created, updated = excluded.updated,
@@ -527,7 +527,8 @@ impl Index {
                 tags = excluded.tags, bereich = excluded.bereich,
                 retention = excluded.retention, pii = excluded.pii,
                 supersedes = excluded.supersedes, superseded_by = excluded.superseded_by,
-                valid_from = excluded.valid_from, invalid_at = excluded.invalid_at",
+                valid_from = excluded.valid_from, invalid_at = excluded.invalid_at,
+                evidence = excluded.evidence, evidence_checked = excluded.evidence_checked",
             params![
                 id_s,
                 note.front.name,
@@ -548,6 +549,9 @@ impl Index {
                 note.front.superseded_by,
                 note.front.valid_from.map(|t| t.to_string()),
                 note.front.invalid_at.map(|t| t.to_string()),
+                serde_json::to_string(&note.front.evidence)
+                    .map_err(|e| Error::Index(format!("evidence of {id_s}: {e}")))?,
+                note.front.evidence_checked.map(|t| t.to_string()),
             ],
         )
         .ix()?;
@@ -805,7 +809,7 @@ impl Index {
          (SELECT count(*) FROM blocks b WHERE b.note_id = n.id), \
          (SELECT count(*) FROM vectors v JOIN blocks b ON b.citation = v.citation WHERE b.note_id = n.id), \
          (SELECT json_group_array(to_name) FROM (SELECT to_name FROM links l WHERE l.from_note = n.id ORDER BY pos)), \
-         n.supersedes, n.superseded_by, n.valid_from, n.invalid_at";
+         n.supersedes, n.superseded_by, n.valid_from, n.invalid_at, n.evidence, n.evidence_checked";
 
     fn notes_where(&self, clause: &str, args: &[&dyn rusqlite::ToSql]) -> Result<Vec<NoteRecord>> {
         let sql = format!(
@@ -837,6 +841,8 @@ impl Index {
                     r.get::<_, Option<String>>(18)?,
                     r.get::<_, Option<String>>(19)?,
                     r.get::<_, Option<String>>(20)?,
+                    r.get::<_, String>(21)?,
+                    r.get::<_, Option<String>>(22)?,
                 ))
             })
             .ix()?;
@@ -864,6 +870,8 @@ impl Index {
                 superseded_by,
                 valid_from,
                 invalid_at,
+                evidence,
+                evidence_checked,
             ) = row.ix()?;
             let ts = |what: &str, s: &str| -> Result<jiff::Timestamp> {
                 s.parse()
@@ -897,6 +905,12 @@ impl Index {
                         .transpose()?,
                     pii: enum_parse::<PiiState>("pii", &pii)?,
                     anchors: Vec::new(),
+                    evidence: serde_json::from_str(&evidence)
+                        .map_err(|e| Error::Index(format!("stored evidence of note {id}: {e}")))?,
+                    evidence_checked: evidence_checked
+                        .as_deref()
+                        .map(|s| ts("evidence_checked", s))
+                        .transpose()?,
                 },
                 path: PathBuf::from(path),
                 hash,

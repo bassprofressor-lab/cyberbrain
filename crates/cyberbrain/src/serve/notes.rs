@@ -9,9 +9,9 @@
 use super::error::{ApiError, ApiResult};
 use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::wire::{
-    BlockRef, DanglingLink, DryRun, ForgetNote, ForgetRemoved, ForgetReport, Graph, GraphEdge,
-    GraphNode, InboundFrom, InboundLink, NoteDetail, NoteListParams, NoteSummary, OutboundLink,
-    PiiFinding, PiiHoldResolution, ResolvedTarget,
+    BlockRef, DanglingLink, DryRun, EdgeKind, ForgetNote, ForgetRemoved, ForgetReport, Graph,
+    GraphEdge, GraphNode, InboundFrom, InboundLink, NoteDetail, NoteListParams, NoteSummary,
+    OutboundLink, PiiFinding, PiiHoldResolution, ResolvedTarget,
 };
 use super::{ServeState, blocking};
 use crate::app::{App, NoteView, WriteOutcome, WriteRequest};
@@ -359,6 +359,25 @@ pub async fn graph(State(st): State<Arc<ServeState>>) -> ApiResult<Json<Graph>> 
             edges: Vec::new(),
             dangling: Vec::new(),
         };
+        // Who replaces whom, from both sides: a note's own `superseded_by`, and the
+        // `supersedes` list of the note that replaces it (a write records only that one).
+        let mut replaced_by: std::collections::HashMap<&str, &str> =
+            std::collections::HashMap::new();
+        for n in &tree.notes {
+            let f = &n.note.front;
+            for old in &f.supersedes {
+                if let Some(o) = tree.by_name(old) {
+                    replaced_by
+                        .entry(o.note.front.name.as_str())
+                        .or_insert(&f.name);
+                    g.edges.push(GraphEdge {
+                        from: f.id,
+                        to: o.note.front.id,
+                        kind: EdgeKind::Supersedes,
+                    });
+                }
+            }
+        }
         for n in &tree.notes {
             let f = &n.note.front;
             g.nodes.push(GraphNode {
@@ -368,12 +387,21 @@ pub async fn graph(State(st): State<Arc<ServeState>>) -> ApiResult<Json<Graph>> 
                 kind: f.kind,
                 links_in: tree.inbound_of(&f.name).len(),
                 links_out: n.targets.len(),
+                created: f.created,
+                updated: f.updated,
+                superseded_by: f
+                    .superseded_by
+                    .clone()
+                    .or_else(|| replaced_by.get(f.name.as_str()).map(|s| s.to_string())),
+                invalid_at: f.invalid_at,
+                evidence: f.evidence.len(),
             });
             for t in &n.targets {
                 match tree.by_name(t) {
                     Some(to) => g.edges.push(GraphEdge {
                         from: f.id,
                         to: to.note.front.id,
+                        kind: EdgeKind::Link,
                     }),
                     None => g.dangling.push(DanglingLink {
                         from: f.id,
@@ -407,6 +435,10 @@ struct FrontEdits {
     /// Validity bounds, three states like `bereich`: absent keeps, `null` removes.
     valid_from: Option<Option<jiff::Timestamp>>,
     invalid_at: Option<Option<jiff::Timestamp>>,
+    /// Sources of the note: absent keeps, `[]` removes (with the date), a list replaces.
+    evidence: Option<Vec<String>>,
+    /// When they were checked; three states like `valid_from`.
+    evidence_checked: Option<Option<jiff::Timestamp>>,
 }
 
 /// `front.valid_from` / `front.invalid_at`: a date (00:00 UTC) or RFC 3339, or `null`.
@@ -514,6 +546,12 @@ fn parse_write(v: &Value) -> ApiResult<ParsedWrite> {
                     }
                     "valid_from" => front.valid_from = Some(bound(k, val)?),
                     "invalid_at" => front.invalid_at = Some(bound(k, val)?),
+                    "evidence" => {
+                        front.evidence = Some(serde_json::from_value(val.clone()).map_err(
+                            |_| bad_front("`front.evidence` must be an array of strings"),
+                        )?)
+                    }
+                    "evidence_checked" => front.evidence_checked = Some(bound(k, val)?),
                     other => {
                         return Err(bad_front(format!(
                             "`front.{other}` is not a frontmatter field a write may set"
@@ -611,6 +649,8 @@ fn run_write(
                             .as_ref()
                             .map(|f| f.anchors.clone())
                             .unwrap_or_default(),
+                        evidence: req.evidence.resolve(before.as_ref()).0,
+                        evidence_checked: req.evidence.resolve(before.as_ref()).1,
                     },
                     body,
                     path: w.path.clone(),
@@ -717,6 +757,10 @@ pub async fn put_note(
                 explicit: Vec::new(),
                 detect: true,
             },
+            evidence: crate::app::Evidencing::from_front(
+                parsed.front.evidence.clone(),
+                parsed.front.evidence_checked,
+            ),
         };
         run_write(&st, req, false, Some(cur.created), None)
     })
@@ -768,6 +812,10 @@ pub async fn post_note(
                 explicit: Vec::new(),
                 detect: true,
             },
+            evidence: crate::app::Evidencing::from_front(
+                parsed.front.evidence.clone(),
+                parsed.front.evidence_checked,
+            ),
         };
         run_write(&st, req, true, None, None)
     })

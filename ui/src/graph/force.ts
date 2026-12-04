@@ -20,12 +20,22 @@ export interface SimNode {
   vx: number;
   vy: number;
   fixed: boolean;
+  /** Epoch ms the note was written; absent for intent nodes. */
+  created?: number | undefined;
+  /** Epoch ms since which it no longer holds (replaced or expired); absent while it holds. */
+  stale?: number | undefined;
+  /** How many sources the note names. */
+  evidence?: number;
+  /** Note view: steps from the centre. */
+  hop?: number | undefined;
 }
 
 export interface SimEdge {
   s: number;
   t: number;
   intent: boolean;
+  /** From the replacing note to the replaced one. */
+  supersedes?: boolean;
 }
 
 export class Simulation {

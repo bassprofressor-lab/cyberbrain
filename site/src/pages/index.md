@@ -19,7 +19,7 @@ An agent forgets everything between sessions. Cyberbrain gives it notes that sta
 
 ```console
 $ cyberbrain recall 'postgres data directory'
-1. r2-6a203a50f6a4  r2  pg18-moves-pgdata  2026-10-31  (100% of top)
+1. r2-6a203a50f6a4  r2  pg18-moves-pgdata  2026-10-31  (rank 100%)
      # PostgreSQL 18 moves PGDATA
      The official `postgres:18` image puts the data directory at `/var/lib/postgresql/18/docker` ...
 caveat: semantic search skipped: no embedder configured; hits are lexical only

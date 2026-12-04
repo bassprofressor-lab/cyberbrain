@@ -104,6 +104,8 @@ pub async fn recall(
                 },
                 code_changed: h.code_changed,
                 signed_off: h.signed_off,
+                evidence: h.evidence,
+                evidence_checked: h.evidence_checked,
             });
         }
         Ok(out)
@@ -118,6 +120,7 @@ pub async fn recall(
     Ok(Json(RecallResult {
         hits,
         conflicts: result.conflicts,
+        same_topic: result.same_topic,
         caveats,
         mode,
         elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,

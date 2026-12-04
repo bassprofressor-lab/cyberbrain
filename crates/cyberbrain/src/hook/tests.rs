@@ -66,6 +66,7 @@ impl Fixture {
                 arriving: None,
                 dry_run: false,
                 anchors: crate::app::Anchoring::default(),
+                evidence: Default::default(),
             })
             .unwrap();
         assert!(
@@ -1482,6 +1483,7 @@ fn a_note_that_arrives_from_another_machine_keeps_its_identity() {
             }),
             dry_run: false,
             anchors: crate::app::Anchoring::default(),
+            evidence: Default::default(),
         })
         .unwrap();
     assert!(matches!(out, crate::app::WriteOutcome::Written(_)));
@@ -1523,6 +1525,7 @@ fn a_note_that_arrives_from_another_machine_keeps_its_identity() {
         arriving: None,
         dry_run: false,
         anchors: crate::app::Anchoring::default(),
+        evidence: Default::default(),
     })
     .unwrap();
     let note = app.store().read("von-drueben").unwrap();
@@ -1857,6 +1860,7 @@ fn a_canary_copied_into_a_new_note_is_refused() {
             arriving: None,
             dry_run: false,
             anchors: crate::app::Anchoring::default(),
+            evidence: Default::default(),
         })
         .unwrap_err()
         .to_string();

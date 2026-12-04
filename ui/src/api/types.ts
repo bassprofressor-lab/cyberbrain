@@ -94,6 +94,10 @@ export interface Frontmatter {
   pii: PiiState;
   /** Files the note makes claims about, each hashed when anchored. Absent when none. */
   anchors?: Anchor[];
+  /** What the note says it rests on: URLs, documents, `path@commit`. Absent when none. */
+  evidence?: string[];
+  /** RFC 3339: when those sources were last checked. Only ever present with `evidence`. */
+  evidence_checked?: string;
 }
 
 /** `cyberbrain_core::Anchor`: a project-relative file and its SHA-256 when anchored. */
@@ -271,6 +275,10 @@ export interface Hit {
   code_changed?: AnchorDrift[];
   /** Present while a person's sign-off covers the note's current text. */
   signed_off?: SignOff;
+  /** What the hit's note says it rests on. Absent when it names none. */
+  evidence?: string[];
+  /** RFC 3339: when those sources were last checked. Only ever present with `evidence`. */
+  evidence_checked?: string;
 }
 
 /** `cyberbrain_core::Conflict`. */
@@ -280,6 +288,15 @@ export interface Conflict {
   reason: string;
 }
 
+/** Two hits nearly alike with no supersession between them (`cyberbrain_core::SameTopic`). */
+export interface SameTopic {
+  older: string;
+  older_citation: Citation;
+  newer: string;
+  newer_citation: Citation;
+  cosine: number;
+}
+
 /**
  * GET /api/v1/recall?q=…&n=8&ring=2 → 200 RecallResult (`wire::RecallResult`).
  * 400 if `q` is empty or `n` is outside 1..=100.
@@ -287,6 +304,8 @@ export interface Conflict {
 export interface RecallResult {
   hits: Hit[];
   conflicts: Conflict[];
+  /** Absent when empty. */
+  same_topic?: SameTopic[];
   /** Checks that were skipped and why. Rendered verbatim; never empty out of politeness. */
   caveats: string[];
   /** `lexical` when a caveat says the semantic half did not run; `hybrid` otherwise. */
@@ -419,6 +438,10 @@ export interface NoteWriteRequest {
      */
     valid_from?: string | null;
     invalid_at?: string | null;
+    /** Sources of the statement. Absent keeps them, `[]` removes them and their date. */
+    evidence?: string[];
+    /** When they were checked; defaults to today with `evidence`. null leaves them undated. */
+    evidence_checked?: string | null;
   };
   /**
    * Optimistic concurrency: the `updated` you last saw. 409 `write-conflict` (with
@@ -533,12 +556,21 @@ export interface GraphNode {
   kind: NoteKind;
   links_in: number;
   links_out: number;
+  created: string;
+  updated: string;
+  /** The note that replaces this one, from either side of the supersession. */
+  superseded_by?: string;
+  /** Since when it no longer holds. */
+  invalid_at?: string;
+  /** How many sources the note names; absent when none. */
+  evidence?: number;
 }
 
-/** `wire::GraphEdge`. */
+/** `wire::GraphEdge`. `supersedes` runs from the replacing note to the replaced one. */
 export interface GraphEdge {
   from: NoteId;
   to: NoteId;
+  kind: "link" | "supersedes";
 }
 
 /** `wire::DanglingLink`. A `[[link]]` with no target: rendered as intent, never hidden (SPEC §13.3). */

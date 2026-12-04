@@ -18,6 +18,12 @@ export interface SeedNote {
   bereich?: string;
   /** Default "none": written through the tool, scanned, nothing found. Imported files are "unscanned". */
   pii?: PiiState;
+  /** Names of the notes this one replaces. */
+  supersedes?: string[];
+  /** Days ago since when it no longer holds. */
+  invalidSince?: number;
+  /** Sources the note rests on; checked on its `updated` day. */
+  evidence?: string[];
   body: string;
 }
 
@@ -156,6 +162,8 @@ Recurring failure classes, each with the note that documents the first occurrenc
   // ───────────────────────────────────────────── ring 2: curated knowledge
   {
     name: "pg18-moves-pgdata",
+    supersedes: ["imported-postgres-data-dir-claim"],
+    evidence: ["https://www.postgresql.org/docs/18/release-18.html", "docker-compose.yml@4f2a91c"],
     ring: 2,
     kind: "bug",
     tags: ["postgres", "deployment", "docker"],
@@ -381,6 +389,7 @@ for everything else, look it up.`,
   },
   {
     name: "api-contract-v1",
+    evidence: ["ui/src/api/types.ts@main"],
     ring: 2,
     kind: "reference",
     tags: ["api", "frontend"],
@@ -518,6 +527,7 @@ erases through the forget path and writes an audit row per note.`,
   },
   {
     name: "session-2026-05-20",
+    invalidSince: 30,
     ring: 3,
     kind: "session",
     tags: ["session", "old"],
