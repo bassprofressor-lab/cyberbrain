@@ -12,6 +12,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-04
+
+**Index schema 8.** An index of schema 7 migrates in place on open. After that, Cyberbrain up to
+0.12.3 and Cyberbrain Light up to 0.2.5 refuse it; to go back, delete `cyberbrain.db` and run
+`scan --full` with the older build. The next Cyberbrain Light release opens it.
+
 ### Changed
 
 - **A hit shows its rank, not "% of top".** `(100% of top)` read like a confidence. The number
