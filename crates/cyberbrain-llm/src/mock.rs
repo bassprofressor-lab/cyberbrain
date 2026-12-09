@@ -22,6 +22,7 @@ pub(crate) struct MockResponse {
     headers: Vec<(String, String)>,
     body: Vec<u8>,
     delay: Duration,
+    hang_up: bool,
 }
 
 impl MockResponse {
@@ -31,6 +32,15 @@ impl MockResponse {
             headers: Vec::new(),
             body,
             delay: Duration::ZERO,
+            hang_up: false,
+        }
+    }
+    /// Read the request, then close the connection without a word: what a client sees when
+    /// it sends on a kept-alive connection whose server has just restarted.
+    pub fn hang_up() -> Self {
+        Self {
+            hang_up: true,
+            ..Self::new(0, Vec::new())
         }
     }
     pub fn json(status: u16, body: &str) -> Self {
@@ -108,6 +118,9 @@ impl MockServer {
                         body,
                     };
                     let resp = handler(&req);
+                    if resp.hang_up {
+                        return;
+                    }
                     if !resp.delay.is_zero() {
                         tokio::time::sleep(resp.delay).await;
                     }

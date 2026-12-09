@@ -493,6 +493,31 @@ impl Worker {
         Ok(())
     }
 
+    /// Send, and if the connection broke without an answer, send once more on a fresh client.
+    ///
+    /// A kept-alive connection dies with the server: after Ollama restarts, the first request
+    /// on it fails with "connection closed before message completed" although Ollama is up
+    /// again. Counting that as "unreachable" switched semantic search off for the whole
+    /// [`BACKOFF`]. A timeout or a redirect is not retried: the first is the configured limit,
+    /// the second is refused on purpose. Every request here (tags, show, embed) is repeatable.
+    async fn send_retrying(
+        &mut self,
+        build: &dyn Fn(&reqwest::Client) -> reqwest::RequestBuilder,
+    ) -> std::result::Result<reqwest::Response, reqwest::Error> {
+        let http = self.conn.as_ref().expect("connected").1.clone();
+        match build(&http).send().await {
+            Err(e) if !e.is_timeout() && !e.is_redirect() => {
+                self.conn = None;
+                if self.connect().await.is_err() {
+                    return Err(e);
+                }
+                let http = self.conn.as_ref().expect("connected").1.clone();
+                build(&http).send().await
+            }
+            other => other,
+        }
+    }
+
     fn url(&self, route: &str) -> String {
         let base = match &self.conn {
             Some((ep, _)) => ep.base_url.as_str().trim_end_matches('/').to_string(),
@@ -514,8 +539,7 @@ impl Worker {
         let url = self.url("api/tags");
         let started = Instant::now();
         self.authorise()?;
-        let http = self.conn.as_ref().expect("connected").1.clone();
-        let resp = http.get(&url).send().await;
+        let resp = self.send_retrying(&|http| http.get(&url)).await;
         let resp = match resp {
             Ok(r) => r,
             Err(e) => {
@@ -562,11 +586,9 @@ impl Worker {
         let url = self.url("api/show");
         let started = Instant::now();
         self.authorise()?;
-        let http = self.conn.as_ref().expect("connected").1.clone();
-        let resp = match http
-            .post(&url)
-            .json(&serde_json::json!({ "model": model }))
-            .send()
+        let request = serde_json::json!({ "model": model });
+        let resp = match self
+            .send_retrying(&|http| http.post(&url).json(&request))
             .await
         {
             Ok(r) => r,
@@ -688,19 +710,23 @@ impl Worker {
         let started = Instant::now();
         let n = input.len();
         self.authorise()?;
-        let http = self.conn.as_ref().expect("connected").1.clone();
+        // Owned copies: the request may be sent twice, and the retry needs `self` mutably.
+        let (model, keep_alive) = (self.cfg.model.clone(), self.cfg.keep_alive.clone());
         let body = EmbedRequest {
-            model: &self.cfg.model,
+            model: &model,
             input,
             // A block longer than the context is cut, not refused: refusing would drop the
             // whole note from semantic search over its tail.
             truncate: true,
-            keep_alive: &self.cfg.keep_alive,
+            keep_alive: &keep_alive,
             options: EmbedOptions {
                 num_ctx: self.cfg.num_ctx,
             },
         };
-        let resp = match http.post(&url).json(&body).send().await {
+        let resp = match self
+            .send_retrying(&|http| http.post(&url).json(&body))
+            .await
+        {
             Ok(r) => r,
             Err(e) => {
                 let (outcome, err) = transport_failure(&url, &e);
@@ -1003,6 +1029,58 @@ mod tests {
         let msg = b.unwrap_err().to_string();
         assert!(msg.contains("not asked again"), "{msg}");
         assert_eq!(audit.len(), after_first, "the second call made no request");
+    }
+
+    /// Ollama restarted (09.12.2026, `docker restart`): the first request after it goes out on a
+    /// kept-alive connection the old server took with it and fails with "connection closed
+    /// before message completed". That one failure used to put the daemon's embedder into its
+    /// backoff, so semantic search was off for every recall in the next 30 s. A fresh
+    /// connection is asked once before the endpoint counts as unreachable.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_connection_the_server_dropped_is_retried_on_a_fresh_one() {
+        let hung_up = Arc::new(AtomicUsize::new(0));
+        let (h_show, h_embed) = (hung_up.clone(), hung_up.clone());
+        let shows = Arc::new(AtomicUsize::new(0));
+        let embeds = Arc::new(AtomicUsize::new(0));
+        let (s, m) = (shows.clone(), embeds.clone());
+        let server = MockServer::start(move |req| match req.path.as_str() {
+            "/api/show" if s.fetch_add(1, Ordering::SeqCst) == 0 => {
+                h_show.fetch_add(1, Ordering::SeqCst);
+                MockResponse::hang_up()
+            }
+            "/api/show" => MockResponse::json(
+                200,
+                &serde_json::json!({
+                    "modelfile": format!("FROM /m/blobs/sha256-{DIGEST}\n"),
+                    "model_info": { "x.embedding_length": 3 }
+                })
+                .to_string(),
+            ),
+            "/api/embed" if m.fetch_add(1, Ordering::SeqCst) == 0 => {
+                h_embed.fetch_add(1, Ordering::SeqCst);
+                MockResponse::hang_up()
+            }
+            "/api/embed" => MockResponse::json(
+                200,
+                &serde_json::json!({ "embeddings": [[3.0, 0.0, 4.0]] }).to_string(),
+            ),
+            _ => MockResponse::json(404, "{}"),
+        })
+        .await;
+        let e = OllamaEmbedder::new(
+            cfg(format!("http://{}", server.addr), DIGEST),
+            MemoryAuditSink::new(),
+            Arc::new(OpenGate),
+        )
+        .unwrap();
+        let (a, b) = tokio::task::spawn_blocking(move || (e.embed_query("q"), e.embed_query("r")))
+            .await
+            .unwrap();
+        assert_eq!(a.expect("retried on a fresh connection"), vec![0.6, 0.0, 0.8]);
+        assert!(b.is_ok(), "no backoff after a recovered request: {b:?}");
+        assert_eq!(hung_up.load(Ordering::SeqCst), 2, "show and embed each hung up once");
+        assert_eq!(shows.load(Ordering::SeqCst), 2, "show: dropped once, answered once");
+        assert_eq!(embeds.load(Ordering::SeqCst), 3, "embed: dropped once, then two answers");
     }
 
     #[test]
