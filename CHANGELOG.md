@@ -12,6 +12,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-09
+
+### Fixed
+
+- **Semantic search no longer goes off for half a minute after Ollama restarts.** The first
+  request after a restart of Ollama went out on a kept-alive connection the old server had taken
+  with it and failed with "connection closed before message completed", although Ollama was
+  already answering again. The embedder took that for an unreachable endpoint and did not ask
+  for 30 seconds, so every `recall` in that time ran without semantic search, and with the hooks
+  calling `recall` all the time it looked like an outage. A request whose connection broke without
+  an answer is now sent once more on a fresh connection before the endpoint counts as
+  unreachable. Timeouts are not retried.
+
+### Security
+
+- **serde_json 1.0.157.** Updated from 1.0.154, which RUSTSEC-2026-0649, RUSTSEC-2026-0650 and
+  RUSTSEC-2026-0659 report.
+- **serde 1.0.230.** Updated from 1.0.229, which its authors withdrew from crates.io.
+
+Nothing else changed, and the index schema is still 8: 0.13.0 and 0.13.1 open the same index.
+
 ## [0.13.0] - 2026-12-04
 
 **Index schema 8.** An index of schema 7 migrates in place on open. After that, Cyberbrain up to

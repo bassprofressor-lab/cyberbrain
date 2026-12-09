@@ -456,7 +456,7 @@ dem Netz.
 
 ## Stand
 
-**v0.13.0, und jung.** 1.296 Tests, 18 Browsertests, acht Pakete auf crates.io und dazu der
+**v0.13.1, und jung.** 1.297 Tests, 18 Browsertests, acht Pakete auf crates.io und dazu der
 Windows-Starter, clippy und rustfmt sauber. Am Release hängen Binärdateien für Linux,
 Windows und macOS (Apple-Chip) und ein Installationsprogramm daneben. Gelaufen ist es gegen
 den echten Korpus eines einzigen Betreibers, 1.086 Notizen über fünf Projekte, und sonst
