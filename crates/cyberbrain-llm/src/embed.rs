@@ -1076,11 +1076,26 @@ mod tests {
         let (a, b) = tokio::task::spawn_blocking(move || (e.embed_query("q"), e.embed_query("r")))
             .await
             .unwrap();
-        assert_eq!(a.expect("retried on a fresh connection"), vec![0.6, 0.0, 0.8]);
+        assert_eq!(
+            a.expect("retried on a fresh connection"),
+            vec![0.6, 0.0, 0.8]
+        );
         assert!(b.is_ok(), "no backoff after a recovered request: {b:?}");
-        assert_eq!(hung_up.load(Ordering::SeqCst), 2, "show and embed each hung up once");
-        assert_eq!(shows.load(Ordering::SeqCst), 2, "show: dropped once, answered once");
-        assert_eq!(embeds.load(Ordering::SeqCst), 3, "embed: dropped once, then two answers");
+        assert_eq!(
+            hung_up.load(Ordering::SeqCst),
+            2,
+            "show and embed each hung up once"
+        );
+        assert_eq!(
+            shows.load(Ordering::SeqCst),
+            2,
+            "show: dropped once, answered once"
+        );
+        assert_eq!(
+            embeds.load(Ordering::SeqCst),
+            3,
+            "embed: dropped once, then two answers"
+        );
     }
 
     #[test]
