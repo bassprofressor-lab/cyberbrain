@@ -3,8 +3,8 @@
 //! | event | model sees | does |
 //! |---|---|---|
 //! | `session-start` | plain stdout | rings 0 and 1 in full with citations, on `startup`/`clear` the newest handoff note (ring 2/3, see `handoff`), a digest of store state, one audit row `session.start`; announces stand-down |
-//! | `subagent-start` | JSON `additionalContext` | rings 0 and 1 in full with citations and how a subagent reaches the store, one audit row `subagent.start`; leaves the parent's session state alone |
-//! | `user-prompt-submit` | plain stdout | re-injects a resident note that changed since it was injected; injects everything if no session-start ran; else nothing |
+//! | `subagent-start` | JSON `additionalContext` | rings 0 and 1 in full with citations, the user rules the session was shown (or all, when they fit `prompt_rules.max_tokens`), how a subagent reaches the store, one audit row `subagent.start`; leaves the parent's session state alone |
+//! | `user-prompt-submit` | plain stdout | re-injects a resident note that changed since it was injected; injects everything if no session-start ran; then the user rules that fit the prompt and were not shown yet (`[prompt_rules]`, one audit row `rules.inject`); else nothing |
 //! | `pre-tool-use` | JSON decision | refuses a raw edit of the audit log or of rings 0/1, asks the operator about the config and rings 2..4; otherwise nothing |
 //! | `post-tool-use` | JSON `additionalContext` | after an allowed raw edit of a store file, says the index is now stale (or the chain broken); otherwise nothing |
 //! | `stop` | nothing | counts the turn in the session state; never blocks |
@@ -26,6 +26,15 @@
 //! grow with the store. A recall of the prompt text was considered and rejected: it would
 //! have to be lexical-only (§6.5 forbids the embedder here), which §7 refuses as a mode,
 //! and it would put unasked-for hits into every prompt.
+//!
+//! What it does search instead (2026-12-11, `hook::rules`): only the notes carrying the tag
+//! `[prompt_rules] tag` names, a small set somebody marked on purpose as the user's rules.
+//! That answers both objections. It is not a recall over the store, so §7's refusal of a
+//! lexical-only mode is not in play, and a block must share `min_terms` distinct prompt words
+//! (four characters or more) to count, at most `max_notes` and `max_tokens` per prompt, each
+//! citation once per session, so the hits are few and asked for by the prompt itself. The
+//! cost is one FTS5 query joined to that set; with the tag empty, the default, the index
+//! is not touched and the event is what it was.
 //!
 //! Why `pre-compact` injects nothing: the documented interface gives it no channel to the
 //! model, and the harness fires `session-start` with `source: "compact"` afterwards, which
@@ -358,6 +367,27 @@ fn subagent_start(ctx: &Ctx<'_>, out: &mut HookOutput) -> Result<()> {
         Slash(ctx.root())
     ));
     resident::render_rings(&res, &mut text);
+    // The user rules the parent session was shown at its prompts (read from its state, which
+    // stays untouched), or all of them when they fit `prompt_rules.max_tokens` together.
+    let id = ctx.session_id(out);
+    let parent = id.as_deref().and_then(|id| ctx.load_state(id, out));
+    let rules = match super::rules::for_subagent(
+        ctx.app,
+        &ctx.app.config().prompt_rules,
+        parent.as_ref(),
+    ) {
+        Ok(r) => r,
+        Err(e) => {
+            out.note(format!("user rules not looked up: {e}"));
+            Vec::new()
+        }
+    };
+    super::rules::render(
+        &rules,
+        &ctx.app.config().prompt_rules.tag,
+        "## Nutzer-Vorgaben dieser Sitzung",
+        &mut text,
+    );
     text.push_str(&format!(
         "## Using the store from a subagent\n\n\
          - `cyberbrain recall \"<question>\"` before searching files; `cyberbrain find \
@@ -379,7 +409,6 @@ fn subagent_start(ctx: &Ctx<'_>, out: &mut HookOutput) -> Result<()> {
     })
     .to_string();
 
-    let id = ctx.session_id(out);
     ctx.app.policy().audit().record_raw(
         &ctx.actor().to_string(),
         "subagent.start",
@@ -391,6 +420,7 @@ fn subagent_start(ctx: &Ctx<'_>, out: &mut HookOutput) -> Result<()> {
             "resident_notes": res.notes.iter().map(resident::ResidentNote::key).collect::<Vec<_>>(),
             "approx_tokens": res.tokens,
             "unreadable": res.unreadable.len(),
+            "rules": rules.iter().map(|b| b.citation.as_str()).collect::<Vec<_>>(),
         }),
     )?;
     Ok(())
@@ -602,12 +632,31 @@ fn usage(text: &mut String) {
 // user-prompt-submit
 
 fn user_prompt_submit(ctx: &Ctx<'_>, out: &mut HookOutput) -> Result<()> {
-    let Some(id) = ctx.session_id(out) else {
-        out.note("cannot compare the resident rings against an earlier injection; nothing added");
+    let id = ctx.session_id(out);
+    let state = id.as_deref().and_then(|id| ctx.load_state(id, out));
+    // User rules that fit this prompt (`[prompt_rules]`), none this session was shown. Looked
+    // up before the resident rings so the state they are checked against is the one loaded.
+    let rules = match super::rules::for_prompt(
+        ctx.app,
+        &ctx.app.config().prompt_rules,
+        ctx.payload.prompt.as_deref(),
+        state.as_ref(),
+    ) {
+        Ok(r) => r,
+        Err(e) => {
+            out.note(format!("user rules not looked up: {e}"));
+            Vec::new()
+        }
+    };
+    let Some(id) = id else {
+        out.note("cannot compare the resident rings against an earlier injection");
+        // Without a session the rules are still worth their tokens; only the
+        // once-per-session promise cannot be kept.
+        inject_rules(ctx, out, &rules, None)?;
         return Ok(());
     };
     let res = resident::read_checked(ctx.app);
-    match ctx.load_state(&id, out) {
+    match state {
         None => {
             // session-start never ran for this session: the hook was registered mid-way,
             // the harness has no session-start hook, or the state was swept. Rings 0/1
@@ -638,12 +687,18 @@ fn user_prompt_submit(ctx: &Ctx<'_>, out: &mut HookOutput) -> Result<()> {
                     "unreadable": res.unreadable.len(),
                 }),
             )?;
+            inject_rules(ctx, out, &rules, Some(&mut s))?;
             session::save(ctx.root(), &id, &s)?;
         }
         Some(mut s) => {
             let changes = resident::diff(&s.resident, &res);
             if changes.is_empty() {
-                out.note("resident rings unchanged since they were injected; nothing added");
+                if rules.is_empty() {
+                    out.note("resident rings unchanged since they were injected; nothing added");
+                    return Ok(());
+                }
+                inject_rules(ctx, out, &rules, Some(&mut s))?;
+                session::save(ctx.root(), &id, &s)?;
                 return Ok(());
             }
             let mut text = String::new();
@@ -684,9 +739,41 @@ fn user_prompt_submit(ctx: &Ctx<'_>, out: &mut HookOutput) -> Result<()> {
             s.resident = resident::marks(&res);
             s.reinjections += 1;
             s.last_injection_at = Some(ctx.now.clone());
+            inject_rules(ctx, out, &rules, Some(&mut s))?;
             session::save(ctx.root(), &id, &s)?;
         }
     }
+    Ok(())
+}
+
+/// Append the user rules to stdout, record them in `state` (when there is one) and leave
+/// one audit row. Nothing at all when `rules` is empty.
+fn inject_rules(
+    ctx: &Ctx<'_>,
+    out: &mut HookOutput,
+    rules: &[cyberbrain_index::RuleBlock],
+    state: Option<&mut SessionState>,
+) -> Result<()> {
+    if rules.is_empty() {
+        return Ok(());
+    }
+    let tag = &ctx.app.config().prompt_rules.tag;
+    super::rules::render(
+        rules,
+        tag,
+        "# Nutzer-Vorgaben passend zu dieser Eingabe",
+        &mut out.stdout,
+    );
+    if let Some(s) = state {
+        s.rules.extend(super::rules::marks(rules, &ctx.now));
+    }
+    let id = ctx.payload.session_id.as_deref().and_then(session::safe_id);
+    ctx.app.policy().audit().record_raw(
+        &ctx.actor().to_string(),
+        "rules.inject",
+        format!("session:{}", id.as_deref().unwrap_or("unknown")),
+        super::rules::audit_detail(rules, tag),
+    )?;
     Ok(())
 }
 

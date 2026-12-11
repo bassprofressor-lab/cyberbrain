@@ -27,6 +27,9 @@ pub struct Payload {
     /// type (`general-purpose`, `Explore`, a custom agent's name). Untrusted text.
     pub agent_id: Option<String>,
     pub agent_type: Option<String>,
+    /// `user-prompt-submit`: what the user typed. Claude Code sends `prompt`; `user_input`
+    /// is read when `prompt` is absent. Untrusted text, only ever searched for.
+    pub prompt: Option<String>,
     /// Everything odd about the payload, for stderr. Empty for a well-formed one.
     pub notes: Vec<String>,
 }
@@ -67,6 +70,9 @@ impl Payload {
         p.tool_name = string("tool_name");
         p.agent_id = string("agent_id").filter(|s| !s.trim().is_empty());
         p.agent_type = string("agent_type").filter(|s| !s.trim().is_empty());
+        p.prompt = string("prompt")
+            .or_else(|| string("user_input"))
+            .filter(|s| !s.trim().is_empty());
         p.tool_input = obj.get("tool_input").cloned().unwrap_or(Value::Null);
         p.stop_hook_active = obj
             .get("stop_hook_active")

@@ -915,6 +915,21 @@ Hard requirements:
   `compact` or `resume`, where the session has its own newer account; never re-injected on
   a prompt. The `session.start` audit row names it.
 
+- **`user-prompt-submit` also injects the user's rules that fit the prompt** (2026-12-11),
+  when `[prompt_rules] tag` names a tag. Only notes of rings 2..4 carrying that tag are
+  searched, lexically (FTS5 over the prompt's words of four characters or more, as
+  prefixes), never with the embedder (§6.5); a block counts only when at least
+  `prompt_rules.min_terms` (2) distinct prompt words occur in it or in its note's name, and
+  notes that are invalid, not yet valid or replaced are left out as recall judges them.
+  At most `max_notes` (3) notes, one block each, within `max_tokens` (600), under their
+  citations; a citation shown once is not shown again in the same session (the session
+  state records it). Without a session the rules are still injected. One audit row
+  `rules.inject` when anything was. `subagent-start` hands a subagent the rule blocks its
+  session was shown, with their current text, or the whole tagged set when it fits
+  `max_tokens`. An empty tag (the default) leaves both events exactly as they were. This
+  is not the prompt recall §7 refuses: the searched set is small and marked on purpose,
+  and the threshold keeps a shared filler word from counting as a match.
+
 - **The release profile must not abort on panic.** The never-fail rule is implemented by
   catching a panic and exiting 0, and `panic = "abort"` leaves nothing to catch. A binary
   built that way takes down the agent it serves, in release builds only, which is the worst

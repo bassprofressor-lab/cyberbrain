@@ -42,6 +42,7 @@ pub mod handoff;
 pub mod paths;
 pub mod payload;
 pub mod resident;
+pub mod rules;
 pub mod session;
 pub mod snapshot;
 #[cfg(test)]

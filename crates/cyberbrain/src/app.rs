@@ -4823,6 +4823,22 @@ impl App {
         lock_index(&self.index)?.integrity()
     }
 
+    /// The best block of each note tagged `tag` that fits `prompt`, lexically and without the
+    /// embedder, for the hook `user-prompt-submit` (see `cyberbrain_index::rules`).
+    pub fn rule_hits(
+        &self,
+        tag: &str,
+        prompt: &str,
+        min_terms: usize,
+    ) -> Result<Vec<cyberbrain_index::RuleBlock>> {
+        lock_index(&self.index)?.rule_hits(tag, prompt, min_terms, jiff::Timestamp::now())
+    }
+
+    /// Every block of the notes tagged `tag` that still hold, for the hook `subagent-start`.
+    pub fn rule_blocks(&self, tag: &str) -> Result<Vec<cyberbrain_index::RuleBlock>> {
+        lock_index(&self.index)?.rule_blocks(tag, jiff::Timestamp::now())
+    }
+
     pub fn doctor(&self) -> Result<DoctorReport> {
         let mut findings = Vec::new();
         let mut checks = Vec::new();

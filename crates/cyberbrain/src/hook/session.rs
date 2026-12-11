@@ -50,6 +50,18 @@ pub struct SnapshotMark {
     pub at: String,
 }
 
+/// A block of a user rule injected at a prompt (`[prompt_rules]`), so it is not injected
+/// again in the same session and a subagent of the session gets it too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct RuleMark {
+    pub citation: String,
+    pub name: String,
+    /// The block's position in its note, to find its current text if it was edited since.
+    pub idx: u32,
+    pub at: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct SessionState {
@@ -75,6 +87,8 @@ pub struct SessionState {
     pub last_snapshot: Option<SnapshotMark>,
     /// Keyed `r{ring}/{name}`.
     pub resident: BTreeMap<String, ResidentMark>,
+    /// User rules injected at prompts, in order. Empty in a state written before the field existed.
+    pub rules: Vec<RuleMark>,
 }
 
 impl SessionState {

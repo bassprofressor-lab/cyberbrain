@@ -12,6 +12,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## [Unreleased]
 
+### Added
+
+- **Rules the user gave now reach the model with the prompt they fit.** What the user said must
+  hold usually sits in ring 2 among thousands of other notes, and the model saw it only when it
+  thought to run `recall`. Set `[prompt_rules] tag` to a tag that marks those notes (for example
+  `quelle:nutzer`), and at every prompt the hook searches only the notes with that tag and
+  injects the blocks that share at least two words of four letters or more with the prompt: at
+  most three notes and 600 tokens, each block once per session, with its citation. Notes that no
+  longer hold or were replaced are left out. A subagent gets the rules its session was shown, or
+  all of them when they fit the budget. The search is lexical and touches only the tagged notes,
+  so the prompt hook still loads no model. Off by default: with no tag, nothing changes.
+
 ## [0.13.1] - 2026-12-09
 
 ### Fixed

@@ -2495,3 +2495,126 @@ fn a_note_erased_during_recall_is_left_out_not_fatal() {
     let names: Vec<&str> = r.hits.iter().map(|h| h.note_name.as_str()).collect();
     assert_eq!(names, ["bleibt"], "{r:?}");
 }
+
+// ----- rules for a prompt (2026-12-11) ------------------------------------------------------
+
+fn rule_note(name: &str, ring: Ring, body: &str, tags: &[&str]) -> Note {
+    let mut n = note(name, ring, body, &[]);
+    n.front.tags = tags.iter().map(|s| s.to_string()).collect();
+    n
+}
+
+/// Only tagged notes of rings 2..4 that still hold, one block per note, and only with at
+/// least `min_terms` distinct prompt words in the block or the note name.
+#[test]
+fn rule_hits_search_only_the_tagged_valid_set() {
+    let e = HashEmbedder::new("test-v1", 64);
+    let mut ix = Index::open_in_memory().unwrap();
+    ix.set_embedding_profile(&profile_of(&e)).unwrap();
+    let tag = "quelle:nutzer";
+    let rule = rule_note(
+        "titelbild-regel",
+        Ring::Knowledge,
+        "Titelbilder zeichnet GPT mit Herstellerlogo.\n\nAnderer Absatz über Logos im Titelbild.",
+        &[tag],
+    );
+    let untagged = rule_note(
+        "titelbild-notiz",
+        Ring::Knowledge,
+        "Titelbilder zeichnet GPT mit Herstellerlogo.",
+        &["anderes"],
+    );
+    let mut expired = rule_note(
+        "titelbild-alt",
+        Ring::Knowledge,
+        "Titelbilder zeichnet GPT mit Herstellerlogo.",
+        &[tag],
+    );
+    expired.front.invalid_at = Some("2026-09-10T00:00:00Z".parse().unwrap());
+    let mut replaced = rule_note(
+        "titelbild-ersetzt",
+        Ring::Knowledge,
+        "Titelbilder zeichnet GPT mit Herstellerlogo.",
+        &[tag],
+    );
+    replaced.front.superseded_by = Some("titelbild-regel".into());
+    let resident = rule_note(
+        "titelbild-ring1",
+        Ring::Protocol,
+        "Titelbilder zeichnet GPT mit Herstellerlogo.",
+        &[tag],
+    );
+    for n in [&rule, &untagged, &expired, &replaced, &resident] {
+        put(&mut ix, &e, n);
+    }
+    let now: jiff::Timestamp = "2026-12-11T00:00:00Z".parse().unwrap();
+
+    let hits = ix
+        .rule_hits(tag, "Mach mir Titelbilder mit dem Herstellerlogo", 2, now)
+        .unwrap();
+    let names: Vec<&str> = hits.iter().map(|h| h.name.as_str()).collect();
+    assert_eq!(names, vec!["titelbild-regel"], "{hits:?}");
+    assert_eq!(hits[0].idx, 0, "the block with both words wins: {hits:?}");
+    assert!(
+        hits[0].matched_terms >= 2 && hits[0].score > 0.0,
+        "{hits:?}"
+    );
+
+    // One shared word is not a match.
+    assert!(
+        ix.rule_hits(tag, "Herstellerlogo bitte", 2, now)
+            .unwrap()
+            .is_empty()
+    );
+    // Short filler words never count.
+    assert!(
+        ix.rule_hits(tag, "mit dem GPT und", 1, now)
+            .unwrap()
+            .is_empty()
+    );
+    // No tag, no search.
+    assert!(
+        ix.rule_hits("", "Titelbilder Herstellerlogo", 2, now)
+            .unwrap()
+            .is_empty()
+    );
+    // Before it expired, the expired note held.
+    let before: jiff::Timestamp = "2026-09-08T00:00:00Z".parse().unwrap();
+    let names: Vec<String> = ix
+        .rule_hits(tag, "Titelbilder Herstellerlogo", 2, before)
+        .unwrap()
+        .into_iter()
+        .map(|h| h.name)
+        .collect();
+    assert!(names.contains(&"titelbild-alt".to_string()), "{names:?}");
+
+    // All blocks of the valid tagged set, by name and order.
+    let all = ix.rule_blocks(tag, now).unwrap();
+    let keys: Vec<(String, u32)> = all.iter().map(|b| (b.name.clone(), b.idx)).collect();
+    assert_eq!(
+        keys,
+        vec![
+            ("titelbild-regel".to_string(), 0),
+            ("titelbild-regel".to_string(), 1)
+        ]
+    );
+}
+
+/// The term check reads the note name too, and matches prompt words as prefixes, folded.
+#[test]
+fn rule_terms_match_name_and_prefix() {
+    let e = HashEmbedder::new("test-v1", 64);
+    let mut ix = Index::open_in_memory().unwrap();
+    ix.set_embedding_profile(&profile_of(&e)).unwrap();
+    let n = rule_note(
+        "reels-lautheit",
+        Ring::Knowledge,
+        "Nach dem Rendern auf -14 LUFS normalisieren.",
+        &["regel"],
+    );
+    put(&mut ix, &e, &n);
+    let now = jiff::Timestamp::now();
+    let hits = ix.rule_hits("regel", "REEL rendern bitte", 2, now).unwrap();
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(crate::prompt_terms("Über über ÜBER Ab"), vec!["uber"]);
+}

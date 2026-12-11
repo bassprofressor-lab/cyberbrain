@@ -23,6 +23,7 @@ pub mod anchors;
 pub mod audit;
 pub mod index;
 pub mod recall;
+pub mod rules;
 pub mod schema;
 pub mod similar;
 pub mod vectors;
@@ -43,6 +44,7 @@ pub use index::{
 pub use recall::{
     DEDUP_MIN_CHARS, Everyone, NoteFacts, RRF_K, RecallOptions, Visibility, dedup_key,
 };
+pub use rules::{RuleBlock, prompt_terms};
 pub use schema::SCHEMA_VERSION;
 pub use similar::Neighbour;
 

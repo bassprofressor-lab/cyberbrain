@@ -57,6 +57,7 @@ pub struct Config {
     pub store: PathBuf,
     pub rings: RingsConfig,
     pub handoff: HandoffConfig,
+    pub prompt_rules: PromptRulesConfig,
     pub retrieval: RetrievalConfig,
     pub embedding: EmbeddingConfig,
     pub inference: InferenceConfig,
@@ -333,6 +334,27 @@ pub struct HandoffConfig {
     pub max_tokens: usize,
 }
 
+/// Rules the user gave, matched against each prompt and injected with it (2026-12-11).
+///
+/// Notes carrying `tag` are a small, deliberately marked set: what the user said must hold.
+/// `user-prompt-submit` searches only that set, lexically, and injects the blocks that share
+/// at least `min_terms` words with the prompt, at most `max_notes` notes and `max_tokens`
+/// tokens, each citation once per session. A subagent gets the ones its session was shown.
+/// An empty `tag` turns all of it off.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PromptRulesConfig {
+    /// Notes with this tag are the rules. Empty: nothing is matched or injected.
+    pub tag: String,
+    /// At most this many notes per prompt, one block each.
+    pub max_notes: usize,
+    /// At most this many (approximate) tokens per prompt, and for a subagent's start.
+    pub max_tokens: usize,
+    /// A block counts only when this many distinct prompt words (four characters or more,
+    /// as prefixes) occur in its text or its note's name.
+    pub min_terms: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RetrievalConfig {
@@ -529,6 +551,7 @@ impl Default for Config {
             store: PathBuf::from(DEFAULT_STORE_DIR),
             rings: RingsConfig::default(),
             handoff: HandoffConfig::default(),
+            prompt_rules: PromptRulesConfig::default(),
             retrieval: RetrievalConfig::default(),
             embedding: EmbeddingConfig::default(),
             inference: InferenceConfig::default(),
@@ -559,6 +582,17 @@ impl Default for HandoffConfig {
             name_contains: vec!["handoff".to_string()],
             max_age_days: 7,
             max_tokens: 200,
+        }
+    }
+}
+
+impl Default for PromptRulesConfig {
+    fn default() -> Self {
+        Self {
+            tag: String::new(),
+            max_notes: 3,
+            max_tokens: 600,
+            min_terms: 2,
         }
     }
 }
@@ -682,6 +716,19 @@ max_age_days = 7
 # The first block is always shown. Every token here is paid on every request of the session,
 # so the default shows the opening block and points at the rest.
 max_tokens = 200
+
+[prompt_rules]
+# Notes carrying this tag are rules the user gave. Each prompt is matched against them
+# (lexically, only within that set) and the blocks that fit are injected with it, each
+# citation once per session; a subagent gets the ones its session was shown. Empty: off.
+tag = ""
+# At most this many notes, one block each, per prompt.
+max_notes = 3
+# At most this many approximate tokens per prompt, and for a subagent's start.
+max_tokens = 600
+# A block fits only when this many distinct prompt words (four characters or more, matched
+# as prefixes) occur in its text or its note's name. Keeps short filler words out.
+min_terms = 2
 
 [retrieval]
 # Hybrid search: lexical (BM25) and semantic candidates, fused by reciprocal rank
@@ -882,6 +929,21 @@ impl Config {
             return Err(bad(
                 "handoff.name_contains",
                 "an empty entry would match every note".into(),
+            ));
+        }
+        for (key, v) in [
+            ("prompt_rules.max_notes", self.prompt_rules.max_notes),
+            ("prompt_rules.max_tokens", self.prompt_rules.max_tokens),
+            ("prompt_rules.min_terms", self.prompt_rules.min_terms),
+        ] {
+            if v == 0 {
+                return Err(bad(key, "must be greater than 0".into()));
+            }
+        }
+        if self.prompt_rules.tag != self.prompt_rules.tag.trim() {
+            return Err(bad(
+                "prompt_rules.tag",
+                "leading or trailing whitespace would never match a tag".into(),
             ));
         }
         for (key, v) in [

@@ -47,6 +47,10 @@ impl Fixture {
     /// Seeds the store as the operator would. Rings 0 and 1 are the operator's to write
     /// (2026-09-22); a hook-actor `App` is refused them, and seeding is not the hook's work.
     fn write(&self, ring: Ring, name: &str, body: &str) {
+        self.write_tagged(ring, name, body, &[]);
+    }
+
+    fn write_tagged(&self, ring: Ring, name: &str, body: &str, tags: &[&str]) {
         let app = App::open(Some(&self.store), Actor::Operator).unwrap();
         let out = app
             .write(WriteRequest {
@@ -54,7 +58,7 @@ impl Fixture {
                 kind: NoteKind::Knowledge,
                 name: name.into(),
                 body: body.into(),
-                tags: vec![],
+                tags: tags.iter().map(|t| t.to_string()).collect(),
                 bereich: None,
                 retention: None,
                 force: true,
@@ -2106,5 +2110,218 @@ fn session_start_shows_the_rules_even_when_the_audit_log_fails() {
         out.stdout.contains("could not be recorded"),
         "{}",
         out.stdout
+    );
+}
+
+// ---------------------------------------------------------------------------------------
+// user rules at the prompt (`[prompt_rules]`, 2026-12-11)
+
+const RULE_TAG: &str = "quelle:nutzer";
+
+fn set_prompt_rules_config(f: &Fixture, toml: &str) {
+    let path = f.store.join("cyberbrain.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let start = text.find("[prompt_rules]").unwrap();
+    let end = start + text[start..].find("\n[retrieval]").unwrap();
+    let new = format!("{}[prompt_rules]\n{toml}\n{}", &text[..start], &text[end..]);
+    std::fs::write(&path, new).unwrap();
+}
+
+fn prompt_text(f: &Fixture, app: &App, text: &str) -> HookOutput {
+    run(
+        Some(app),
+        HookEvent::UserPromptSubmit,
+        &f.payload(serde_json::json!({"hook_event_name": "UserPromptSubmit", "prompt": text})),
+    )
+}
+
+fn count_action(app: &App, action: &str) -> usize {
+    audit_actions(app).iter().filter(|a| *a == action).count()
+}
+
+/// A store with one rule, one untagged note saying the same, and the tag switched on.
+fn rules_fixture() -> Fixture {
+    let f = fixture();
+    f.write(Ring::Invariant, "rule", "the rule");
+    f.write_tagged(
+        Ring::Knowledge,
+        "titelbild-regel",
+        "Titelbilder: GPT zeichnet das Herstellerlogo selbst.",
+        &[RULE_TAG],
+    );
+    f.write(
+        Ring::Knowledge,
+        "titelbild-notiz",
+        "Titelbilder mit leerer Kachel statt Herstellerlogo, alter Stand.",
+    );
+    set_prompt_rules_config(&f, &format!("tag = \"{RULE_TAG}\""));
+    f
+}
+
+const RULE_PROMPT: &str = "Bau mir drei Titelbilder mit dem Herstellerlogo";
+
+#[test]
+fn a_prompt_gets_the_user_rule_it_fits_once_per_session() {
+    let f = rules_fixture();
+    session_start(&f, "startup");
+    let app = f.open();
+    let out = prompt_text(&f, &app, RULE_PROMPT);
+    assert_eq!(out.exit_code, 0);
+    let s = &out.stdout;
+    assert!(
+        s.contains("# Nutzer-Vorgaben passend zu dieser Eingabe"),
+        "{s}"
+    );
+    assert!(s.contains("GPT zeichnet das Herstellerlogo selbst."), "{s}");
+    assert!(s.contains(&format!("Tag `{RULE_TAG}`")), "{s}");
+    assert!(s.contains("] `titelbild-regel`"), "{s}");
+    // The untagged note says nearly the same and is not a rule.
+    assert!(!s.contains("leerer Kachel"), "{s}");
+    assert_eq!(count_action(&app, "rules.inject"), 1);
+    let marks = f.state().unwrap().rules;
+    assert_eq!(marks.len(), 1, "{marks:?}");
+    assert!(s.contains(&format!("[{}]", marks[0].citation)), "{s}");
+
+    // The same prompt again: already shown, nothing added, no second audit row.
+    let out = prompt_text(&f, &app, RULE_PROMPT);
+    assert!(out.stdout.is_empty(), "{}", out.stdout);
+    assert_eq!(count_action(&app, "rules.inject"), 1);
+    assert_eq!(f.state().unwrap().rules.len(), 1);
+}
+
+#[test]
+fn a_prompt_sharing_one_word_with_a_rule_gets_nothing() {
+    let f = rules_fixture();
+    session_start(&f, "startup");
+    let app = f.open();
+    let out = prompt_text(&f, &app, "Wo liegt das Herstellerlogo?");
+    assert!(out.stdout.is_empty(), "{}", out.stdout);
+    assert_eq!(count_action(&app, "rules.inject"), 0);
+}
+
+#[test]
+fn an_invalidated_rule_is_not_injected() {
+    let f = rules_fixture();
+    let op = App::open(Some(&f.store), Actor::Operator).unwrap();
+    op.invalidate(crate::app::InvalidateRequest {
+        name: "titelbild-regel".into(),
+        at: None,
+        clear: false,
+        by: None,
+        dry_run: false,
+    })
+    .unwrap();
+    drop(op);
+    session_start(&f, "startup");
+    let app = f.open();
+    let out = prompt_text(&f, &app, RULE_PROMPT);
+    assert!(out.stdout.is_empty(), "{}", out.stdout);
+    assert_eq!(count_action(&app, "rules.inject"), 0);
+}
+
+/// The default: no tag, and the prompt hook does exactly what it did before.
+#[test]
+fn without_a_tag_the_prompt_hook_is_unchanged() {
+    let f = rules_fixture();
+    set_prompt_rules_config(&f, "tag = \"\"");
+    session_start(&f, "startup");
+    let app = f.open();
+    let out = prompt_text(&f, &app, RULE_PROMPT);
+    assert!(out.stdout.is_empty(), "{}", out.stdout);
+    assert!(out.stderr.contains("unchanged"), "{}", out.stderr);
+    assert_eq!(count_action(&app, "rules.inject"), 0);
+    assert!(f.state().unwrap().rules.is_empty());
+}
+
+#[test]
+fn a_prompt_without_a_session_still_gets_the_rule() {
+    let f = rules_fixture();
+    let app = f.open();
+    let out = run(
+        Some(&app),
+        HookEvent::UserPromptSubmit,
+        &serde_json::json!({"hook_event_name": "UserPromptSubmit", "prompt": RULE_PROMPT})
+            .to_string(),
+    );
+    assert_eq!(out.exit_code, 0);
+    assert!(
+        out.stdout
+            .contains("GPT zeichnet das Herstellerlogo selbst."),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(count_action(&app, "rules.inject"), 1);
+}
+
+#[test]
+fn a_prompt_with_no_session_start_record_gets_rings_and_rule() {
+    let f = rules_fixture();
+    let app = f.open();
+    let out = prompt_text(&f, &app, RULE_PROMPT);
+    let s = &out.stdout;
+    assert!(
+        s.contains("No session-start record") && s.contains("### r0 `rule`"),
+        "{s}"
+    );
+    assert!(s.contains("GPT zeichnet das Herstellerlogo selbst."), "{s}");
+    assert_eq!(f.state().unwrap().rules.len(), 1);
+}
+
+fn subagent_context(f: &Fixture, app: &App) -> String {
+    let out = run(
+        Some(app),
+        HookEvent::SubagentStart,
+        &f.payload(serde_json::json!({
+            "hook_event_name": "SubagentStart",
+            "agent_id": "agent-7",
+            "agent_type": "general-purpose",
+        })),
+    );
+    assert_eq!(out.exit_code, 0);
+    let v: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+    v["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// A subagent gets the rules its session was shown; when the whole tagged set fits the
+/// budget, all of it. The parent's state is read, not changed.
+#[test]
+fn a_subagent_gets_the_rules_its_session_was_shown() {
+    let f = rules_fixture();
+    let long = "Reels laut machen. ".repeat(60);
+    f.write_tagged(Ring::Knowledge, "lange-regel", &long, &[RULE_TAG]);
+    set_prompt_rules_config(&f, &format!("tag = \"{RULE_TAG}\"\nmax_tokens = 100"));
+    session_start(&f, "startup");
+    let app = f.open();
+
+    // Nothing shown yet, and the set does not fit: no rules.
+    let ctx = subagent_context(&f, &app);
+    assert!(!ctx.contains("Nutzer-Vorgaben"), "{ctx}");
+
+    prompt_text(&f, &app, RULE_PROMPT);
+    let before = f.state().unwrap();
+    let ctx = subagent_context(&f, &app);
+    assert!(ctx.contains("## Nutzer-Vorgaben dieser Sitzung"), "{ctx}");
+    assert!(
+        ctx.contains("GPT zeichnet das Herstellerlogo selbst."),
+        "{ctx}"
+    );
+    assert!(!ctx.contains("Reels laut machen"), "over the budget: {ctx}");
+    assert_eq!(
+        f.state().unwrap(),
+        before,
+        "the parent's state is not the subagent's"
+    );
+
+    // A budget the whole set fits: all of it, shown or not.
+    set_prompt_rules_config(&f, &format!("tag = \"{RULE_TAG}\"\nmax_tokens = 5000"));
+    let app = f.open();
+    let ctx = subagent_context(&f, &app);
+    assert!(ctx.contains("Reels laut machen"), "{ctx}");
+    assert!(
+        ctx.contains("GPT zeichnet das Herstellerlogo selbst."),
+        "{ctx}"
     );
 }
