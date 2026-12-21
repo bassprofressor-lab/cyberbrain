@@ -12,6 +12,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## [Unreleased]
 
+## [0.13.3] - 2026-12-21
+
+### Added
+
+- **Embeddings from any OpenAI-compatible server.** `[embedding] backend = "openai"` with an
+  `[embedding.openai]` table takes vectors from `POST /v1/embeddings` on LM Studio, llama.cpp,
+  vLLM or Ollama's `/v1`, under the rules the Ollama backend keeps: loopback or private
+  addresses only, pinned, no proxy, no redirect, every request audited, a server that is down
+  leaves recall lexical with a caveat. These servers do not name their weights, so a
+  fingerprint pins them instead: the hash of the vector for a fixed sentence, rounded to three
+  decimals. A different fingerprint or dimension is refused, never mixed into the index.
+  `cyberbrain fingerprint-embedding` computes it, asking several times and printing it only when
+  the answers agree. Measured on embeddinggemma behind Ollama `/v1`: the same vectors and the
+  same ranking as the Ollama backend. llama.cpp needs `-np 1 --no-cont-batching`, or its
+  answers drift under load and the check fails (SPEC §6.7). A key for vLLM goes in an
+  environment variable that `api_key_env` names; the file never holds it.
+
+### Changed
+
+- **Dependencies brought up to date.** rusqlite 0.43, windows 0.101, tray-icon 0.28,
+  blake3 1.8.9 and rcgen 0.14.11 in the binary; vite 8.4, vitest 5.1, @vitejs/plugin-react 6.3 and
+  the React and Node type packages in the web page; astro 7.5 and both fonts on the site; the
+  setup-node and action-gh-release steps in CI.
+
 ## [0.13.2] - 2026-12-11
 
 ### Added
@@ -415,19 +439,6 @@ index, 0.10.3 and older refuse it (see 0.10.5, "Index schema v7").
 ## [0.10.2] — 2026-11-10
 
 ### Added
-
-- **Embeddings from any OpenAI-compatible server.** `[embedding] backend = "openai"` with an
-  `[embedding.openai]` table takes vectors from `POST /v1/embeddings` on LM Studio, llama.cpp,
-  vLLM or Ollama's `/v1`, under the rules the Ollama backend keeps: loopback or private
-  addresses only, pinned, no proxy, no redirect, every request audited, a server that is down
-  leaves recall lexical with a caveat. These servers do not name their weights, so a
-  fingerprint pins them instead: the hash of the vector for a fixed sentence, rounded to three
-  decimals. A different fingerprint or dimension is refused, never mixed into the index.
-  `cyberbrain fingerprint-embedding` computes it, asking several times and printing it only when
-  the answers agree. Measured on embeddinggemma behind Ollama `/v1`: the same vectors and the
-  same ranking as the Ollama backend. llama.cpp needs `-np 1 --no-cont-batching`, or its
-  answers drift under load and the check fails (SPEC §6.7). A key for vLLM goes in an
-  environment variable that `api_key_env` names; the file never holds it.
 
 - **Searches by a limited client are in the audit log.** Every `recall` and `recall_id` of a
   client that `[clients]` limits to bereiche leaves a `search.access` row, chained like every other
