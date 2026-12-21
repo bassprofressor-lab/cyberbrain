@@ -31,11 +31,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ### Changed
 
-- **Dependencies brought up to date.** rusqlite 0.43, tray-icon 0.28,
+- **Dependencies brought up to date.** tray-icon 0.28,
   blake3 1.8.9 and rcgen 0.14.11 in the binary; vite 8.4, vitest 5.1, @vitejs/plugin-react 6.3 and
   the React and Node type packages in the web page; astro 7.5 and both fonts on the site; the
   setup-node and action-gh-release steps in CI. `windows` stays on 0.62: webview2-com
-  0.39, the newest, is built on it, and 0.101 does not compile against it.
+  0.39, the newest, is built on it, and 0.101 does not compile against it. rusqlite stays on 0.41:
+  Cyberbrain Light links the same SQLite through it, and two versions cannot share one build.
 
 ## [0.13.2] - 2026-12-11
 
