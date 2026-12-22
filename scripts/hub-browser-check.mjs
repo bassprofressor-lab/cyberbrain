@@ -5,7 +5,7 @@
 // whose own headers make the browser send something else, which is how the sign-in was broken
 // from 0.12.0 to 0.13.3 with every test green.
 //
-//   cyberbrain hub serve --data <empty dir> --addr 127.0.0.1:17788
+//   cyberbrain hub serve --data <new file>.db --addr 127.0.0.1:17788
 //   node scripts/hub-browser-check.mjs http://127.0.0.1:17788 [screenshot dir]
 //
 // Only against a hub made for this: it sets a password. PLAYWRIGHT names the module to load
@@ -51,7 +51,7 @@ await page.goto(base);
 await page.fill("input[type=password]", password);
 answer = await submit();
 check(answer.endsWith("-> 303"), `sign in: ${answer}`);
-check((await page.locator("input[type=password][name=password]").count()) === 0, "signed in");
+check((await page.locator('form[action="/logout"]').count()) === 1, "signed in");
 
 await page.setViewportSize({ width: 390, height: 844 });
 const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
