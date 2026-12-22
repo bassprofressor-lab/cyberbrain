@@ -520,6 +520,30 @@ pub enum Command {
         idle_secs: u64,
     },
 
+    /// Write this store into one file that can be restored, and check the file.
+    ///
+    /// Holds the notes, the proposals, the configuration and the audit log. Never writes over
+    /// an existing file. The index, the embedding model and the signing key are left out and
+    /// named. Safe while agents work with the store.
+    Backup {
+        /// The file to write, e.g. a dated name on another disk.
+        to: PathBuf,
+        /// Take the signing key along. Whoever has the file can then rewrite the audit log
+        /// and sign it again; without the key a restore starts a new log and keeps the old.
+        #[arg(long)]
+        with_key: bool,
+    },
+
+    /// Make a store from a file `backup` wrote, and index it.
+    ///
+    /// Checks the whole file first. Never writes into a store that exists.
+    Restore {
+        from: PathBuf,
+        /// Where to put it. Defaults to `.cyberbrain` in the working directory.
+        #[arg(long, value_name = "DIR")]
+        to: Option<PathBuf>,
+    },
+
     /// Put this binary into an agent's own configuration: the hooks for Claude Code, the
     /// MCP server for a desktop client.
     ///

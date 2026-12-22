@@ -195,6 +195,11 @@ the words and a flat cosine scan over local embeddings for the meaning, fused in
 ranking. `recall --stand <date>` searches the store as it stood on that day.
 Snapshots kept before a compaction are left out unless you pass `--snapshots`.
 
+`cyberbrain backup <file>` writes notes, proposals, configuration and audit log into one file
+and reads it back before it says so; `cyberbrain restore <file>` makes a store from it. The
+signing key stays out unless you pass `--with-key`. Restored without it, the old audit log is
+kept beside a new one, because nobody could go on signing it.
+
 The whole map, from the four ways in to the hub, with one diagram per part:
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 

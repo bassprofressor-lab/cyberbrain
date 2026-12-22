@@ -298,6 +298,10 @@ fn refuse(command: &Command) -> Option<&'static str> {
              surface has no authentication. Use `propose-session --latest`, or name the file \
              at a prompt.",
         ),
+        Command::Backup { .. } | Command::Restore { .. } => Some(
+            "`backup` and `restore` write files wherever they are pointed, and this surface has \
+             no authentication. Run them at a prompt.",
+        ),
         // Fine here: they read or change this store, which is what this window is.
         Command::Scan { .. }
         | Command::Recall { .. }

@@ -203,6 +203,11 @@ für die Wörter und ein flacher Kosinus-Durchlauf über lokale Einbettungen fü
 zu einer Rangfolge verschmolzen. `recall --stand <datum>` sucht im Store, wie er an diesem
 Tag aussah. Schnappschüsse von vor einer Komprimierung bleiben draußen, außer mit `--snapshots`.
 
+`cyberbrain backup <datei>` schreibt Notizen, Vorschläge, Einstellungen und Protokoll in eine
+Datei und liest sie zur Prüfung zurück, bevor es Erfolg meldet. `cyberbrain restore <datei>`
+macht daraus wieder einen Store. Der Signaturschlüssel ist nur mit `--with-key` dabei. Fehlt er,
+bleibt das alte Protokoll neben einem neuen erhalten, denn weitersignieren könnte es niemand.
+
 Die ganze Karte, von den vier Wegen hinein bis zur Zentraleinheit, mit einem Diagramm je Teil:
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (englisch).
 

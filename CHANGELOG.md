@@ -12,6 +12,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## [Unreleased]
 
+### Added
+
+- `cyberbrain backup <file>` and `cyberbrain restore <file>` for a store on one machine. One
+  file with the notes, the proposals, the configuration and the audit log; it is read back
+  and checked before the command reports success, and a restore checks it again and builds
+  the index. What was left out is named. The signing key goes along only with `--with-key`.
+  Restored without it, a signed log is set aside whole and a new one starts with a key of its
+  own. Neither command writes over anything, and neither runs for an agent.
+
 ### Fixed
 
 - **The hub's pages work in a browser again.** Since 0.12.0 every form on them answered 403,

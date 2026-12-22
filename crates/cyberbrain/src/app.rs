@@ -67,7 +67,7 @@ const NOT_COLLECTING_EXIT: i32 = 1;
 
 /// Written into a new store. The notes and the configuration belong in a repository if the
 /// operator wants them there; the databases, the key and the daemon's socket never do.
-const STORE_GITIGNORE: &str = "\
+pub(crate) const STORE_GITIGNORE: &str = "\
 # Written by `cyberbrain init`. Notes and cyberbrain.toml are left to you.
 audit.db*
 cyberbrain.db*

@@ -496,6 +496,8 @@ cyberbrain propose --ring R --kind K --name N        offer a note for somebody t
 cyberbrain review [<name> --accept|--reject --reason] what is waiting, and deciding it
 cyberbrain forget <name|id> [--dry-run] [--report FILE [--sign]]
                                       erase note, blocks, vectors, links, and say what went
+cyberbrain backup <file> [--with-key]  the store as one file, read back and checked
+cyberbrain restore <file> [--to DIR]  a store from such a file, indexed; never into an existing one
 cyberbrain manifest [--path DIR]      record the digests a model artefact is checked against
 cyberbrain fingerprint-embedding [--base-url U] [--model M] [--runs N]
                                       the fingerprint an OpenAI-compatible embedding server

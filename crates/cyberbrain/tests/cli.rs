@@ -3810,7 +3810,7 @@ fn a_scan_with_changes_goes_to_the_daemon_and_one_without_stays_here() {
     let lines = seen.lock().unwrap().clone();
     assert_eq!(lines.len(), 1, "{lines:?}");
     let req: Value = serde_json::from_str(&lines[0]).unwrap();
-    assert_eq!(req["v"], 4);
+    assert_eq!(req["v"], 5);
     assert_eq!(req["op"]["op"], "scan");
     assert_eq!(req["op"]["full"], false);
 }
@@ -4234,7 +4234,7 @@ fn a_write_with_bounds_and_a_recall_as_of_a_day_go_to_the_daemon() {
     let lines = seen.lock().unwrap().clone();
     assert_eq!(lines.len(), 2, "{lines:?}");
     let w: Value = serde_json::from_str(&lines[0]).unwrap();
-    assert_eq!(w["v"], 4);
+    assert_eq!(w["v"], 5);
     assert_eq!(w["op"]["op"], "write");
     assert_eq!(w["op"]["valid_from"], "2026-06-01T00:00:00Z");
     assert_eq!(w["op"]["invalid_at"], "2026-09-10T00:00:00Z");
@@ -6610,4 +6610,200 @@ fn write_note(cb: &Cb) {
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
+}
+
+fn run(c: &mut Command) -> (Option<i32>, String) {
+    let out = c.output().unwrap();
+    let said =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    (out.status.code(), said)
+}
+
+fn at(store: &Path, args: &[&str]) -> (Option<i32>, String) {
+    run(Cb::bin().arg("--store").arg(store).args(args))
+}
+
+/// A backup is only worth something once it has been read back, so this goes all the way:
+/// write, back up, restore elsewhere, find the note, walk the log.
+#[test]
+fn a_store_comes_back_from_its_backup_with_and_without_the_key() {
+    let cb = Cb::new();
+    write_note(&cb);
+    std::fs::write(cb.store.join("fremd.bin"), "not ours").unwrap();
+    let away = tempfile::tempdir().unwrap();
+    for with_key in [false, true] {
+        let file = away.path().join(format!("b-{with_key}.cbbackup"));
+        let to = away.path().join(format!("store-{with_key}"));
+        let mut args = vec!["backup", file.to_str().unwrap()];
+        args.extend(with_key.then_some("--with-key"));
+        let (code, said) = at(&cb.store, &args);
+        assert_eq!(code, Some(0), "{said}");
+        assert!(
+            said.contains("1 note(s)") && said.contains("fremd.bin"),
+            "{said}"
+        );
+        let secret = std::fs::read_to_string(cb.store.join("keys/audit.ed25519")).unwrap();
+        let raw = std::fs::read(&file).unwrap();
+        let holds = raw.windows(32).any(|w| w == &secret.as_bytes()[..32]);
+        assert_eq!(holds, with_key, "the key goes only when asked for");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+
+        let (code, said) = run(Cb::bin().arg("restore").arg(&file).arg("--to").arg(&to));
+        assert_eq!(code, Some(0), "{said}");
+        assert_eq!(said.contains("is kept at"), !with_key, "{said}");
+        let (_, found) = at(&to, &["recall", "Tor"]);
+        assert!(found.contains("Das Tor klemmt."), "{found}");
+        // The log holds, and goes on holding after the next row.
+        let (code, said) = at(
+            &to,
+            &[
+                "write",
+                "--ring",
+                "2",
+                "--kind",
+                "knowledge",
+                "--name",
+                "neu",
+                "--body",
+                "x",
+            ],
+        );
+        assert_eq!(code, Some(0), "{said}");
+        let (code, said) = at(&to, &["policy", "audit", "--verify"]);
+        assert_eq!(code, Some(0), "{said}");
+        assert!(!to.join("fremd.bin").exists());
+        // Nothing unfinished stays behind.
+        let left: Vec<_> = std::fs::read_dir(away.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.starts_with(".cyberbrain-"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+}
+
+#[test]
+fn a_backup_and_a_restore_never_write_over_anything() {
+    let cb = Cb::new();
+    write_note(&cb);
+    let away = tempfile::tempdir().unwrap();
+    let file = away.path().join("b");
+    let f = file.to_str().unwrap();
+    assert_eq!(at(&cb.store, &["backup", f]).0, Some(0));
+    let before = std::fs::read(&file).unwrap();
+    let (code, said) = at(&cb.store, &["backup", f]);
+    assert!(
+        code == Some(1) && said.contains("never written over"),
+        "{said}"
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    let inside = cb.store.join("b");
+    let (code, said) = at(&cb.store, &["backup", inside.to_str().unwrap()]);
+    assert!(
+        code == Some(1) && said.contains("inside the store"),
+        "{said}"
+    );
+    let (code, said) = run(Cb::bin()
+        .arg("restore")
+        .arg(&file)
+        .arg("--to")
+        .arg(&cb.store));
+    assert!(
+        code == Some(1) && said.contains("never writes into"),
+        "{said}"
+    );
+    assert!(cb.store.join("notes/r2/tor.md").exists());
+    let (code, said) = run(Cb::bin()
+        .env("CLAUDECODE", "1")
+        .arg("--store")
+        .arg(&cb.store)
+        .args(["backup", "--with-key"])
+        .arg(away.path().join("agent")));
+    assert!(
+        code == Some(1) && said.contains("not for an agent"),
+        "{said}"
+    );
+}
+
+/// A file from somewhere else is input: one byte changed, a row of the log changed with its
+/// hash made to fit, a path that leaves the store. None of them makes a store.
+#[test]
+fn a_backup_that_does_not_hold_is_not_restored() {
+    use sha2::Digest;
+    let cb = Cb::new();
+    write_note(&cb);
+    let away = tempfile::tempdir().unwrap();
+    let good = away.path().join("good");
+    assert_eq!(
+        at(&cb.store, &["backup", good.to_str().unwrap()]).0,
+        Some(0)
+    );
+    let cases = [
+        (
+            "note",
+            "UPDATE files SET bytes = CAST('changed' AS BLOB) WHERE path LIKE 'notes/%'",
+            "does not match its hash",
+        ),
+        (
+            "path",
+            "UPDATE files SET path = 'notes/../../out.md' WHERE path LIKE 'notes/%'",
+            "does not belong in a store",
+        ),
+        ("log", "", "audit log does not hold"),
+    ];
+    for (name, change, why) in cases {
+        let bad = away.path().join(name);
+        std::fs::copy(&good, &bad).unwrap();
+        let db = rusqlite::Connection::open(&bad).unwrap();
+        if name == "log" {
+            let log: Vec<u8> = db
+                .query_row("SELECT bytes FROM files WHERE path = 'audit.db'", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            let tmp = away.path().join("log.db");
+            std::fs::write(&tmp, log).unwrap();
+            let l = rusqlite::Connection::open(&tmp).unwrap();
+            // The record refuses changes through triggers; somebody with the file drops them.
+            let triggers: Vec<String> = l
+                .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .map(|n| n.unwrap())
+                .collect();
+            for t in triggers {
+                l.execute_batch(&format!("DROP TRIGGER {t}")).unwrap();
+            }
+            let n = l
+                .execute("UPDATE audit SET actor = 'someone' WHERE rowid = 2", [])
+                .unwrap();
+            assert_eq!(n, 1);
+            drop(l);
+            let log = std::fs::read(&tmp).unwrap();
+            let sha: String = sha2::Sha256::digest(&log)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            db.execute(
+                "UPDATE files SET bytes = ?1, sha256 = ?2 WHERE path = 'audit.db'",
+                rusqlite::params![log, sha],
+            )
+            .unwrap();
+        } else {
+            assert_eq!(db.execute(change, []).unwrap(), 1);
+        }
+        drop(db);
+        let to = away.path().join(format!("{name}-store"));
+        let (code, said) = run(Cb::bin().arg("restore").arg(&bad).arg("--to").arg(&to));
+        assert!(code != Some(0) && said.contains(why), "{name}: {said}");
+        assert!(!to.exists() && !away.path().join("out.md").exists());
+    }
 }

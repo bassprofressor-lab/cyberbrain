@@ -10,6 +10,7 @@ mod agentguard;
 mod app;
 mod audit_anchor;
 mod audit_bridge;
+mod backup;
 mod canary;
 mod cli;
 mod daemon;
@@ -202,6 +203,18 @@ fn credential_from(
 /// This is attribution and a guard against the ordinary course of work, not a boundary
 /// against an agent that sets out to lie: it controls its own environment. Unsetting the
 /// variable next to a `cyberbrain` call is what the pre-tool-use hook refuses for Bash.
+/// A backup holds every note of every bereich and, when asked, the signing key; a restore
+/// starts a log. Neither is an agent's to do.
+fn only_the_operator(what: &str) -> Result<()> {
+    match cli_actor() {
+        Actor::Agent(_) => Err(Error::Config(format!(
+            "`{what}` is for the person who runs this store, not for an agent; run it at your \
+             own terminal"
+        ))),
+        _ => Ok(()),
+    }
+}
+
 fn cli_actor() -> Actor {
     // The environment first; then, on Linux, the processes that started this one, because an
     // agent can drop the marker from its own environment but not from its ancestors' (F1,
@@ -565,6 +578,16 @@ fn run(cli: Cli, out: Out) -> Result<i32> {
             };
             let r = App::init_with(&root, &cli_actor(), !no_audit_key)?;
             out.emit(&r, render::init)?;
+            return Ok(0);
+        }
+        Command::Restore { from, to } => {
+            only_the_operator("restore")?;
+            let to = match to.or(cli.store) {
+                Some(p) => p,
+                None => std::path::PathBuf::from(cyberbrain_core::config::DEFAULT_STORE_DIR),
+            };
+            let r = backup::restore(&from, &to)?;
+            out.emit(&r, backup::render_restore)?;
             return Ok(0);
         }
         // SPEC §9.1: a hook never fails the harness. Until it is wired, it stands down
@@ -1367,7 +1390,14 @@ fn run(cli: Cli, out: Out) -> Result<i32> {
             }
         }
         Command::Policy { command } => return run_policy(&app, command, out),
+        Command::Backup { to, with_key } => {
+            only_the_operator("backup")?;
+            let r = backup::backup(&app, &to, with_key)?;
+            out.emit(&r, backup::render_backup)?;
+            return Ok(i32::from(!r.problems.is_empty()));
+        }
         Command::Init { .. }
+        | Command::Restore { .. }
         | Command::Hook { .. }
         | Command::Guard
         | Command::Serve { .. }

@@ -38,6 +38,7 @@ use std::path::{Path, PathBuf};
 pub const SOCKET: &str = "daemon.sock";
 /// 2: `op` and `write` (2026-09-25). 3: `scan` (2026-09-25). 4: validity — `at` on a
 /// recall, `supersedes`, `valid_from` and `invalid_at` on a write (2026-09-27).
+/// 5: `snapshots` on a recall (2026-12-22).
 ///
 /// A daemon refuses a version it does not know before doing anything, and the client then
 /// does the work itself. So a client sends the version it speaks, and a 3-daemon refuses a
