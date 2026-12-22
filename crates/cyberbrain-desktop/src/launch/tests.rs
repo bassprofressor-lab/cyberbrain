@@ -47,6 +47,17 @@ fn a_store_is_found_from_a_subdirectory_the_way_the_cli_finds_it() {
     assert!(has_store(tmp.path()));
 }
 
+/// Eight tests of this file served or set up the store of the shell they ran in when it had
+/// `CYBERBRAIN_STORE` set (2026-12-22), and so did the launcher itself.
+#[test]
+fn the_picked_project_wins_over_a_store_named_in_the_environment() {
+    let c = command(Path::new("cyberbrain"), Path::new("/project"));
+    assert!(
+        c.get_envs()
+            .any(|(k, v)| k == "CYBERBRAIN_STORE" && v.is_none())
+    );
+}
+
 #[test]
 fn one_project_fills_the_window() {
     assert_eq!(tile(1, 1000, 800), vec![(0, 0, 1000, 800)]);

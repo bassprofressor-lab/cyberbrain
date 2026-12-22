@@ -625,6 +625,9 @@ fn command(server: &Path, project_dir: &Path) -> Command {
     // project root and any directory inside it both resolve to the same store. Passing
     // --store would have meant guessing which of the two the user picked.
     c.current_dir(project_dir);
+    // A store named in the environment would win over that directory: every window would show
+    // the same store, whichever project was picked, and setting one up would be refused.
+    c.env_remove("CYBERBRAIN_STORE");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

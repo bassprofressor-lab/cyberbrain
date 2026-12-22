@@ -203,7 +203,11 @@ fn why_no_app(open_error: Option<&Error>) -> StandDown {
             other => StandDown::Unreadable(other.to_string()),
         };
     }
-    let explicit = std::env::var_os("CYBERBRAIN_STORE").map(std::path::PathBuf::from);
+    // Not in this crate's own tests: they run in the shell of somebody who works on this
+    // program with this program, and that variable is their real store.
+    let explicit = std::env::var_os("CYBERBRAIN_STORE")
+        .filter(|_| !cfg!(test))
+        .map(std::path::PathBuf::from);
     match discover_store(explicit.as_deref()) {
         Err(e) => StandDown::NoStore(e.to_string()),
         Ok(p) => StandDown::Unreadable(format!(
