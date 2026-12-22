@@ -12,6 +12,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## [Unreleased]
 
+### Fixed
+
+- **The hub's pages work in a browser again.** Since 0.12.0 every form on them answered 403,
+  the sign-in first of all: the pages told the browser to send no referrer, and a browser then
+  sends `Origin: null` with a form, which the hub refuses. They now say `same-origin`. The
+  check on where a form comes from is unchanged. The command line and the deliveries of the
+  machines were not affected.
+
 ## [0.13.3] - 2026-12-21
 
 ### Added

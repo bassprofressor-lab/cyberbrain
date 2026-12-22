@@ -102,8 +102,11 @@ async fn page_headers(req: axum::extract::Request, next: axum::middleware::Next)
         .or_insert(axum::http::HeaderValue::from_static("no-store"));
     h.entry(header::X_CONTENT_TYPE_OPTIONS)
         .or_insert(axum::http::HeaderValue::from_static("nosniff"));
+    // `same-origin`, not `no-referrer`: under `no-referrer` a browser sends `Origin: null`
+    // with a form, even to the page's own host, and `browser_guard` rightly refuses that.
+    // Every form here answered 403 from 0.12.0 to 0.13.3, the sign-in first of all.
     h.entry(header::REFERRER_POLICY)
-        .or_insert(axum::http::HeaderValue::from_static("no-referrer"));
+        .or_insert(axum::http::HeaderValue::from_static("same-origin"));
     resp
 }
 

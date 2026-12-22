@@ -4731,6 +4731,63 @@ async fn the_operator_at_the_machine_still_claims_it() {
     assert!(admin::is_claimed(&state.hub.lock().unwrap()));
 }
 
+/// 0.12.0 to 0.13.3: the pages said `Referrer-Policy: no-referrer`, and under that policy a
+/// browser posts a form with `Origin: null`, which the rule above refuses. Nobody could sign
+/// in to a hub from a browser. The tests did not see it because they wrote the `Origin` a
+/// browser would have sent under any other policy; this one derives it from the policy the
+/// page really carries (Fetch, "append a request `Origin` header").
+#[tokio::test]
+async fn a_form_on_the_hubs_own_page_is_accepted_under_the_policy_the_page_sets() {
+    let state = state_for(HubStore::in_memory().unwrap(), false);
+    let mut req = Request::builder()
+        .uri("/")
+        .header("host", "127.0.0.1:7788")
+        .body(Body::empty())
+        .unwrap();
+    req.extensions_mut().insert(ConnectInfo(
+        "127.0.0.1:51000".parse::<std::net::SocketAddr>().unwrap(),
+    ));
+    let page = super::api::router(state.clone())
+        .oneshot(req)
+        .await
+        .unwrap();
+    let policy = page
+        .headers()
+        .get("referrer-policy")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    let origin = match policy.as_str() {
+        "no-referrer" => "null",
+        _ => "http://127.0.0.1:7788",
+    };
+    let r = claim_with(
+        state.clone(),
+        &[
+            ("host", "127.0.0.1:7788"),
+            ("origin", origin),
+            ("sec-fetch-site", "same-origin"),
+        ],
+    )
+    .await;
+    assert_eq!(r.status(), StatusCode::SEE_OTHER, "policy {policy}");
+    assert_eq!(policy, "same-origin", "nothing about the hub leaves it");
+}
+
+/// The rule itself stays as it was: `Origin: null` is also what a sandboxed frame or a file
+/// opened from disk sends, and neither is this hub's page.
+#[tokio::test]
+async fn a_form_with_a_null_origin_is_still_refused() {
+    let state = state_for(HubStore::in_memory().unwrap(), false);
+    let r = claim_with(
+        state.clone(),
+        &[("host", "127.0.0.1:7788"), ("origin", "null")],
+    )
+    .await;
+    assert_eq!(r.status(), StatusCode::FORBIDDEN);
+    assert!(!admin::is_claimed(&state.hub.lock().unwrap()));
+}
+
 /// 2026-09-29: a revoked principal's open session went on passing the admin check for as long
 /// as it kept sliding (twelve hours at a time).
 #[tokio::test]
