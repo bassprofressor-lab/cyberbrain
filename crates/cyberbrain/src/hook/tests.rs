@@ -1484,6 +1484,7 @@ fn a_note_that_arrives_from_another_machine_keeps_its_identity() {
                 updated,
                 tags: vec!["wichtig".into(), "dsgvo".into()],
                 retention: Some("P2Y".into()),
+                superseded_by: None,
             }),
             dry_run: false,
             anchors: crate::app::Anchoring::default(),

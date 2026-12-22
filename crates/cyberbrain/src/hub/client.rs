@@ -423,6 +423,9 @@ pub struct Delivered {
     /// swallows a conflict turns "two people disagree" into "nothing happened".
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conflicts: Vec<serde_json::Value>,
+    /// Notes the hub would not take, each with the reason.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused: Vec<serde_json::Value>,
 }
 
 /// Read the hub's reply. Written to be explicit about the three answers that are not
@@ -461,37 +464,39 @@ pub fn write_cursor(hub_url: &str, device: Option<&str>, cursor: &str) -> Result
         .map_err(|e| Error::Config(format!("cannot record the pull position: {e}")))
 }
 
-/// What this store last knew the hub to hold, per note. This is what fills `based_on`, and
-/// without it every second machine's delivery looks like a conflict.
-pub fn known_path(hub_url: &str, device: Option<&str>) -> Option<PathBuf> {
-    Some(hub_file_in(&config_base()?, hub_url, device, "known.json"))
-}
-
-pub fn read_known(
-    hub_url: &str,
-    device: Option<&str>,
-) -> std::collections::BTreeMap<String, String> {
-    config_base()
-        .and_then(|base| {
-            std::fs::read_to_string(existing_in(&base, hub_url, device, "known.json")).ok()
-        })
+/// What this store and the hub last agreed on (see `super::synced`), beside the token like the
+/// position. `known.json` is what versions up to 0.13.3 kept there; it is read, not written.
+pub fn read_synced(hub_url: &str, device: Option<&str>) -> super::synced::SyncState {
+    let Some(base) = config_base() else {
+        return Default::default();
+    };
+    let text = |ext: &str| std::fs::read_to_string(existing_in(&base, hub_url, device, ext)).ok();
+    let mut state: super::synced::SyncState = text("synced.json")
         .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    state.stamps_only = text("known.json")
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    state
 }
 
-pub fn write_known(
+pub fn write_synced(
     hub_url: &str,
     device: Option<&str>,
-    map: &std::collections::BTreeMap<String, String>,
+    state: &super::synced::SyncState,
 ) -> Result<()> {
-    let Some(p) = known_path(hub_url, device) else {
+    let Some(base) = config_base() else {
         return Ok(());
     };
-    if let Some(dir) = p.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    std::fs::write(&p, serde_json::to_string(map).unwrap_or_default())
-        .map_err(|e| Error::Config(format!("cannot record what the hub holds: {e}")))
+    let fail = |e: &dyn std::fmt::Display| {
+        Error::Config(format!("cannot record what was agreed with the hub: {e}"))
+    };
+    let text = serde_json::to_string(state).map_err(|e| fail(&e))?;
+    // Written aside and moved into place: half a file would read as "nothing agreed yet", and
+    // every note changed at the hub after that as a conflict.
+    let aside = write_in(&base, hub_url, device, "synced.json.new", &text).map_err(|e| fail(&e))?;
+    std::fs::rename(&aside, hub_file_in(&base, hub_url, device, "synced.json"))
+        .map_err(|e| fail(&e))
 }
 
 /// Ask the hub what there is. Changes nothing anywhere; the caller decides what to keep.
@@ -560,6 +565,7 @@ pub async fn erase_at_hub(
             total_rows: json.get("conflicts").and_then(|v| v.as_i64()).unwrap_or(0),
             hub: hub_url.to_string(),
             conflicts: Vec::new(),
+            refused: Vec::new(),
         }),
         503 => Reply::NotCollecting(message),
         status => Reply::Refused { status, message },
@@ -621,6 +627,11 @@ pub async fn deliver_notes(
             hub: hub_url.to_string(),
             conflicts: json
                 .get("conflicts")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default(),
+            refused: json
+                .get("refused")
                 .and_then(|v| v.as_array())
                 .cloned()
                 .unwrap_or_default(),
@@ -687,6 +698,7 @@ pub async fn deliver(
                 .unwrap_or_default(),
             hub: hub_url.to_string(),
             conflicts: Vec::new(),
+            refused: Vec::new(),
         }),
         503 => Reply::NotCollecting(message),
         409 => Reply::Gap {

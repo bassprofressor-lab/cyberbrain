@@ -17,6 +17,7 @@
 
 use crate::audit_bridge::{AUDIT_DB_FILE, AUDIT_KEY_FILE, StoreAuditSink};
 use crate::hostload;
+use crate::hub::synced::{self, SyncState, Synced};
 use crate::usage;
 use crate::writers::{
     FsNoteWriter, IndexWriter, NoopIndexWriter, NoopNoteWriter, NoteWriter, SqliteIndexWriter,
@@ -502,6 +503,7 @@ pub struct Arriving {
     pub updated: jiff::Timestamp,
     pub tags: Vec<String>,
     pub retention: Option<String>,
+    pub superseded_by: Option<String>,
 }
 
 /// What `propose-session` did.
@@ -3683,10 +3685,14 @@ impl App {
                     .unwrap_or_default(),
                 Some(v) => v,
             },
-            // Only ever set by hand in the head; a write keeps it.
-            superseded_by: existing
-                .as_ref()
-                .and_then(|n| n.front.superseded_by.clone()),
+            // Only ever set by hand in the head or by `invalidate`; a write keeps it, and a
+            // note from another machine brings its own.
+            superseded_by: match &arriving {
+                Some(a) => a.superseded_by.clone(),
+                None => existing
+                    .as_ref()
+                    .and_then(|n| n.front.superseded_by.clone()),
+            },
             // Absent keeps what the note has; an explicit `Some(None)` removes it.
             valid_from: match req.valid_from {
                 None => existing.as_ref().and_then(|n| n.front.valid_from),
@@ -5639,8 +5645,11 @@ impl App {
         erased: &[serde_json::Value],
         apply_erasures: bool,
         dry_run: bool,
+        state: &mut SyncState,
+        take: &[String],
     ) -> Result<Pulled> {
         let mut written = Vec::new();
+        let mut conflicts = Vec::new();
         let mut kept_local = Vec::new();
         let mut refused = Vec::new();
         let mut flagged: Vec<String> = Vec::new();
@@ -5658,19 +5667,77 @@ impl App {
                 continue;
             }
             let incoming_updated = n["updated"].as_str().unwrap_or_default();
-            if let Ok(local) = self.store.read(&name) {
-                let local_updated = local.front.updated.to_string();
-                if local_updated.as_str() > incoming_updated {
-                    kept_local.push(serde_json::json!({
+            let bereich = n["bereich"].as_str().unwrap_or_default().to_string();
+            let sent_text = n["frontmatter"].as_str().unwrap_or_default();
+            let incoming = synced::wire_hash(
+                &name,
+                ring_u8,
+                n["kind"].as_str().unwrap_or("knowledge"),
+                n["bereich"].as_str(),
+                sent_text,
+                n["body"].as_str().unwrap_or_default(),
+            );
+            let agreed = |local: String| Synced {
+                updated: incoming_updated.to_string(),
+                hub: incoming.clone(),
+                local,
+            };
+            let taking = take.contains(&name);
+            let local = self.store.read(&name).ok();
+            match &local {
+                Some(l) if l.front.ring.is_resident() => {
+                    refused.push(serde_json::json!({
                         "name": name,
-                        "local": local_updated,
-                        "offered": incoming_updated,
+                        "why": format!(
+                            "a ring {} note of this name is a rule of this machine, and the \
+                             hub does not replace those",
+                            l.front.ring.as_u8()
+                        ),
                     }));
                     continue;
                 }
-                if local_updated == incoming_updated {
+                Some(l) if !taking => {
+                    let here = synced::content_hash(&l.front, &l.body);
+                    let local_updated = l.front.updated.to_string();
+                    match self.weigh(l, &here, incoming_updated, &incoming, state, &bereich) {
+                        Weighed::InSync => {
+                            state.set(&bereich, &name, agreed(here));
+                            continue;
+                        }
+                        Weighed::Take => {}
+                        Weighed::Unsent => {
+                            state.set(&bereich, &name, agreed(incoming.clone()));
+                            kept_local.push(serde_json::json!({
+                                "name": name,
+                                "local": local_updated,
+                                "offered": incoming_updated,
+                            }));
+                            continue;
+                        }
+                        Weighed::Unchanged => continue,
+                        Weighed::Conflict => {
+                            conflicts.push(serde_json::json!({
+                                "name": name,
+                                "bereich": bereich,
+                                "local": local_updated,
+                                "offered": incoming_updated,
+                                "from_device": n["from_device"],
+                                "theirs": n["body"],
+                            }));
+                            continue;
+                        }
+                    }
+                }
+                // Taken before and gone from here since: this machine erased its copy, and
+                // the same version coming round again is not a reason to put it back.
+                None if !taking
+                    && state
+                        .get(&bereich, &name)
+                        .is_some_and(|s| s.updated == incoming_updated && s.hub == incoming) =>
+                {
                     continue;
                 }
+                _ => {}
             }
             // The hub carries the sender's frontmatter verbatim, and until now the pull
             // read five fields out of the wire note and rebuilt the rest. Everything it
@@ -5678,7 +5745,6 @@ impl App {
             // other machine resolved nowhere), `created` of now (so a retention clock
             // started over), no tags, no retention (so an agreed deletion date quietly
             // stopped applying) and `updated` of now.
-            let sent_text = n["frontmatter"].as_str().unwrap_or_default();
             let sent = frontmatter::parse(std::path::Path::new(&name), sent_text)
                 .ok()
                 .map(|p| p.front);
@@ -5732,8 +5798,9 @@ impl App {
                     retention: None,
                     force: true,
                     choice: None,
-                    expected_updated: None,
-                    supersedes: None,
+                    // Read a moment ago; a session may have written it since.
+                    expected_updated: local.as_ref().map(|l| l.front.updated),
+                    supersedes: sent.as_ref().map(|f| f.supersedes.clone()),
                     valid_from: incoming_validity.map(|v| v.0),
                     invalid_at: incoming_validity.map(|v| v.1),
                     arriving: Some(Arriving {
@@ -5742,6 +5809,7 @@ impl App {
                         updated: incoming_stamp,
                         tags: incoming_tags,
                         retention: incoming_retention,
+                        superseded_by: sent.as_ref().and_then(|f| f.superseded_by.clone()),
                     }),
                     dry_run: false,
                     anchors: crate::app::Anchoring::default(),
@@ -5757,8 +5825,22 @@ impl App {
                         if w.pii == cyberbrain_core::PiiState::Flagged {
                             flagged.push(name.clone());
                         }
+                        let now_here = self.store.read(&name)?;
+                        let here = synced::content_hash(&now_here.front, &now_here.body);
+                        state.set(&bereich, &name, agreed(here));
                     }
-                    Ok(_) => {}
+                    Ok(other) => {
+                        refused.push(serde_json::json!({
+                            "name": name,
+                            "why": match other {
+                                WriteOutcome::Conflict { .. } =>
+                                    "it was written here while the pull was running; pull again",
+                                _ => "the write was held back",
+                            },
+                        }));
+                        retry = true;
+                        continue;
+                    }
                     // A note this machine cannot write is named and left out, and the rest of
                     // the delivery still arrives. Returning here, as it did, stopped every
                     // note after it, and the next pull stopped at the same place, for good:
@@ -5821,11 +5903,92 @@ impl App {
         Ok(Pulled {
             written,
             kept_local,
+            conflicts,
             refused,
             flagged,
             erasures,
             retry,
         })
+    }
+
+    /// What to do with one offered note this store holds under the same name.
+    ///
+    /// Three versions, not two: what is here, what the hub offers, and what both had last.
+    /// Only a note nobody touched here since then may be replaced. Without a remembered
+    /// version the answer is a conflict rather than a guess, unless both say the same or it
+    /// can be shown that nobody changed the file.
+    fn weigh(
+        &self,
+        local: &Note,
+        here: &str,
+        incoming_updated: &str,
+        incoming: &str,
+        state: &SyncState,
+        bereich: &str,
+    ) -> Weighed {
+        let local_updated = local.front.updated.to_string();
+        if here == incoming {
+            // The same text under another stamp: take the hub's stamp with it, or the two
+            // machines go on sending each other the same note for good.
+            return if local_updated == incoming_updated {
+                Weighed::InSync
+            } else {
+                Weighed::Take
+            };
+        }
+        if let Some(s) = state.get(bereich, &local.front.name) {
+            let moved_there = s.updated != incoming_updated || s.hub != incoming;
+            return match (here != s.local, moved_there) {
+                (false, true) => Weighed::Take,
+                (true, true) => Weighed::Conflict,
+                (true, false) => Weighed::Unsent,
+                (false, false) => Weighed::Unchanged,
+            };
+        }
+        // Moved from one bereich to another at the hub: agreed on there, untouched here.
+        if let Some(b) = local.front.bereich.as_deref()
+            && b != bereich
+            && state
+                .get(b, &local.front.name)
+                .is_some_and(|s| s.local == here)
+        {
+            return Weighed::Take;
+        }
+        match state.old_stamp(&local.front.name) {
+            // A store from before the hashes. The stamp says which version both had; a hand
+            // edit keeps the stamp, so the file has to vouch for itself.
+            Some(seen) if seen == local_updated => {
+                if seen == incoming_updated {
+                    Weighed::Unsent
+                } else if self.untouched_since_written(local) {
+                    Weighed::Take
+                } else {
+                    Weighed::Conflict
+                }
+            }
+            _ => Weighed::Conflict,
+        }
+    }
+
+    /// Whether the file is still the one this program wrote: nothing touched it after the
+    /// last `note.write` in the audit log.
+    fn untouched_since_written(&self, note: &Note) -> bool {
+        let last = self
+            .policy
+            .audit()
+            .read(&cyberbrain_policy::AuditFilter {
+                action: Some("note.write".into()),
+                subject: Some(format!("note:{}", note.front.id)),
+                ..Default::default()
+            })
+            .ok()
+            .and_then(|rows| rows.last().map(|e| e.ts));
+        let touched = std::fs::metadata(&note.path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| jiff::Timestamp::try_from(t).ok());
+        // The row follows the file by milliseconds, never the other way round.
+        matches!((last, touched), (Some(l), Some(t)) if t <= l)
     }
 
     /// Take what the hub has for this machine.
@@ -5839,6 +6002,7 @@ impl App {
         &self,
         apply_erasures: bool,
         dry_run: bool,
+        take: &[String],
     ) -> Result<(serde_json::Value, i32)> {
         use crate::hub::client;
         let hub_url = self
@@ -5849,7 +6013,12 @@ impl App {
             .ok_or_else(|| Error::Config("this store is not enrolled with a hub".into()))?;
         let token = client::token_for(&hub_url, self.config.hub.device.as_deref())?;
         let pin = client::pin_for(&hub_url);
-        let since = client::read_cursor(&hub_url, self.config.hub.device.as_deref());
+        let device = self.config.hub.device.as_deref();
+        let mut state = client::read_synced(&hub_url, device);
+        // From the start in two cases: a note asked for by name may lie behind the position,
+        // and a store that kept only stamps so far learns here, once, what the hub holds.
+        let since = client::read_cursor(&hub_url, device)
+            .filter(|_| take.is_empty() && !state.is_from_before());
         let answer = client::fetch_from_hub(
             self.policy.egress(),
             &cyberbrain_policy::Actor::Operator,
@@ -5870,15 +6039,24 @@ impl App {
             .and_then(|v| v.as_array())
             .cloned()
             .unwrap_or_default();
+        if let Some(missing) = take
+            .iter()
+            .find(|t| !notes.iter().any(|n| n["name"].as_str() == Some(t.as_str())))
+        {
+            return Err(Error::Config(format!(
+                "the hub holds no note `{missing}` this machine may receive; nothing was changed"
+            )));
+        }
 
         let Pulled {
             written,
             kept_local,
+            conflicts,
             refused,
             flagged,
             erasures,
             retry,
-        } = self.apply_pulled(&notes, &erased, apply_erasures, dry_run)?;
+        } = self.apply_pulled(&notes, &erased, apply_erasures, dry_run, &mut state, take)?;
 
         // An erasure this machine was told about but did not act on must come round again.
         // Advancing the cursor past it would mean the only warning was the one nobody
@@ -5890,38 +6068,45 @@ impl App {
                 && !e["removed"].as_bool().unwrap_or(false)
                 && e["kept"].is_null()
         });
-        // The same for a note this machine could not write: it has to be offered again.
-        let unfinished = unfinished || retry;
+        // The same for a note this machine could not write, and for a conflict nobody has
+        // settled: both have to be offered again.
+        let waiting: Vec<&str> = [
+            (unfinished, "an erasure"),
+            (retry, "a note that could not be written"),
+            (!conflicts.is_empty(), "a conflict"),
+        ]
+        .into_iter()
+        .filter_map(|(yes, what)| yes.then_some(what))
+        .collect();
+        let unfinished = !waiting.is_empty();
         if !dry_run {
-            // Everything the hub just showed us is, by definition, what it holds.
-            let mut known = client::read_known(&hub_url, self.config.hub.device.as_deref());
-            for n in &notes {
-                if let (Some(name), Some(u)) = (n["name"].as_str(), n["updated"].as_str()) {
-                    known.insert(name.to_string(), u.to_string());
-                }
-            }
-            let _ = client::write_known(&hub_url, self.config.hub.device.as_deref(), &known);
+            // The versions first, then the position: interrupted between the two, the same
+            // notes come again and are recognised.
+            client::write_synced(&hub_url, device, &state)?;
             if let Some(c) = answer.get("cursor").and_then(|v| v.as_str())
                 && !unfinished
             {
-                client::write_cursor(&hub_url, self.config.hub.device.as_deref(), c)?;
+                client::write_cursor(&hub_url, device, c)?;
             }
         }
 
+        let code = i32::from(!conflicts.is_empty());
         let v = serde_json::json!({
             "hub": hub_url,
             "since": since,
             "written": written,
             "kept_local": kept_local,
+            "conflicts": conflicts,
             "refused": refused,
             "flagged": flagged,
             "erasures": erasures,
             "cursor_held_back": unfinished,
             "message": format!(
-                "{} note(s) taken, {} kept because this machine changed them since, {} \
-                 refused, {} erasure(s) reported{}{}",
+                "{} note(s) taken, {} kept because this machine changed them and has not sent \
+                 them, {} in conflict, {} refused, {} erasure(s) reported{}{}",
                 written.len(),
                 kept_local.len(),
+                conflicts.len(),
                 refused.len(),
                 erasures.len(),
                 if flagged.is_empty() {
@@ -5936,14 +6121,17 @@ impl App {
                     )
                 },
                 if unfinished {
-                    ". The position was not advanced: an erasure is still waiting here, and \
-                     it has to come round again"
+                    format!(
+                        ". The position was not advanced: {} is still waiting here, and it has \
+                         to come round again",
+                        waiting.join(" and ")
+                    )
                 } else {
-                    ""
+                    String::new()
                 }
             ),
         });
-        Ok((v, 0))
+        Ok((v, code))
     }
 
     /// Ask the hub to erase its copy.
@@ -5998,22 +6186,12 @@ impl App {
         Ok((v, code))
     }
 
-    pub async fn push_notes_to_hub(
+    /// The notes this store would send, and how many it would not.
+    pub(crate) fn notes_to_offer(
         &self,
         bereich: Option<&str>,
-        dry_run: bool,
-    ) -> Result<(serde_json::Value, i32)> {
-        use crate::hub::client::{self, Reply};
-
-        // Not required for a dry run. "What would I be giving away?" is a question to answer
-        // before enrolling, not after — refusing to answer it until a hub is configured gets
-        // the decision made in the wrong order.
-        let hub_url = self.config.hub.url.clone();
-
-        let known = match &hub_url {
-            Some(u) => client::read_known(u, self.config.hub.device.as_deref()),
-            None => Default::default(),
-        };
+        state: &SyncState,
+    ) -> Result<Offered> {
         let mut offered = Vec::new();
         let mut skipped_no_bereich = 0usize;
         let mut skipped_resident = 0usize;
@@ -6033,6 +6211,23 @@ impl App {
             {
                 continue;
             }
+            let content = synced::content_hash(f, &note.body);
+            let base = state.get(b, &f.name);
+            // A hand edit keeps the stamp. Sent under it, the hub would hold two texts by one
+            // stamp and could not tell anybody which one they had started from.
+            let mut f = f.clone();
+            if base.is_some_and(|s| s.local != content && s.updated == f.updated.to_string()) {
+                f.updated = jiff::Timestamp::now();
+            }
+            // A store from before the hashes knows a stamp. It counts where the note still
+            // carries it; under a newer one, an older version may have noted the hub's stamp
+            // for a text this machine never took.
+            let based_on = base.map(|s| s.updated.clone()).or_else(|| {
+                state
+                    .old_stamp(&f.name)
+                    .filter(|seen| *seen == f.updated.to_string())
+                    .map(str::to_string)
+            });
             offered.push(serde_json::json!({
                 "id": f.id.to_string(),
                 "name": f.name,
@@ -6040,13 +6235,80 @@ impl App {
                 "kind": kind_name(f.kind),
                 "bereich": b,
                 "updated": f.updated.to_string(),
-                "frontmatter": cyberbrain_core::frontmatter::render(f, "")?,
+                "frontmatter": cyberbrain_core::frontmatter::render(&f, "")?,
                 "body": note.body,
                 // What this store last knew the hub to hold for this note. Without it every
                 // delivery from a second machine looks like a collision.
-                "based_on": known.get(&f.name),
+                "based_on": based_on,
+                "based_on_content": base.map(|s| s.hub.clone()),
             }));
         }
+        Ok(Offered {
+            notes: offered,
+            skipped_no_bereich,
+            skipped_resident,
+        })
+    }
+
+    /// Remember what the hub took. A note it turned away, in conflict or refused, is one
+    /// this store has no agreed version of.
+    pub(crate) fn note_delivery(
+        offered: &[serde_json::Value],
+        turned_away: &[serde_json::Value],
+        state: &mut SyncState,
+    ) {
+        for n in offered {
+            let text = |key: &str| n[key].as_str().unwrap_or_default();
+            let (name, bereich) = (text("name"), text("bereich"));
+            if turned_away.iter().any(|t| t["name"].as_str() == Some(name)) {
+                continue;
+            }
+            let content = synced::wire_hash(
+                name,
+                n["ring"].as_u64().unwrap_or_default() as u8,
+                text("kind"),
+                Some(bereich),
+                text("frontmatter"),
+                text("body"),
+            );
+            // Unchanged since the last agreement: the hub kept what it had.
+            if state.get(bereich, name).is_some_and(|s| s.local == content) {
+                continue;
+            }
+            state.set(
+                bereich,
+                name,
+                Synced {
+                    updated: text("updated").to_string(),
+                    hub: content.clone(),
+                    local: content,
+                },
+            );
+        }
+    }
+
+    pub async fn push_notes_to_hub(
+        &self,
+        bereich: Option<&str>,
+        dry_run: bool,
+    ) -> Result<(serde_json::Value, i32)> {
+        use crate::hub::client::{self, Reply};
+
+        // Not required for a dry run. "What would I be giving away?" is a question to answer
+        // before enrolling, not after — refusing to answer it until a hub is configured gets
+        // the decision made in the wrong order.
+        let hub_url = self.config.hub.url.clone();
+
+        let device = self.config.hub.device.as_deref();
+        let mut state = match &hub_url {
+            Some(u) => client::read_synced(u, device),
+            None => Default::default(),
+        };
+        let Offered {
+            notes: offered,
+            skipped_no_bereich,
+            skipped_resident,
+        } = self.notes_to_offer(bereich, &state)?;
 
         let summary = serde_json::json!({
             "hub": hub_url.clone(),
@@ -6098,17 +6360,10 @@ impl App {
                 v["accepted"] = serde_json::json!(d.accepted);
                 v["stored"] = serde_json::json!(d.total_rows);
                 v["conflicts"] = serde_json::json!(d.conflicts);
-                // Only what the hub actually took counts as known. A note it turned away is
-                // one this store still has no agreed version of.
-                let mut known = client::read_known(&hub_url, self.config.hub.device.as_deref());
-                for n in &offered {
-                    let name = n["name"].as_str().unwrap_or_default();
-                    let conflicted = d.conflicts.iter().any(|c| c["name"].as_str() == Some(name));
-                    if !conflicted && let Some(u) = n["updated"].as_str() {
-                        known.insert(name.to_string(), u.to_string());
-                    }
-                }
-                let _ = client::write_known(&hub_url, self.config.hub.device.as_deref(), &known);
+                v["refused"] = serde_json::json!(d.refused);
+                let turned_away = [d.conflicts.as_slice(), d.refused.as_slice()].concat();
+                Self::note_delivery(&offered, &turned_away, &mut state);
+                client::write_synced(&hub_url, device, &state)?;
                 v["message"] = serde_json::json!(if d.conflicts.is_empty() {
                     format!(
                         "{} of {} note(s) accepted by {}, {} newer than what it held",
@@ -6116,9 +6371,10 @@ impl App {
                     )
                 } else {
                     format!(
-                        "{} of {} note(s) accepted by {}, {} stored, {} in conflict: \
-                         another machine changed them. Nothing was overwritten — \
-                         `cyberbrain hub pull` to see the other version.",
+                        "{} of {} note(s) accepted by {}, {} stored, {} in conflict: another \
+                         machine changed them too. Nothing was overwritten, here or there. \
+                         `cyberbrain hub pull` shows the other version and leaves yours alone; \
+                         an editor decides at the hub (`cyberbrain hub conflicts`).",
                         d.accepted,
                         v["offered"],
                         hub_url,
@@ -6126,7 +6382,7 @@ impl App {
                         d.conflicts.len()
                     )
                 });
-                if d.conflicts.is_empty() { 0 } else { 1 }
+                i32::from(!turned_away.is_empty())
             }
             Reply::NotCollecting(m) => {
                 v["message"] = serde_json::json!(format!("the hub is not collecting: {m}"));
@@ -6811,14 +7067,37 @@ impl SubjectSource for IndexSubjectSource<'_> {
 }
 
 /// The part of a hub pull that touches this store.
+#[derive(Debug)]
 pub(crate) struct Pulled {
     pub written: Vec<serde_json::Value>,
+    /// Changed here and at the hub since both had the same. Left alone here.
+    pub conflicts: Vec<serde_json::Value>,
     pub kept_local: Vec<serde_json::Value>,
     pub refused: Vec<serde_json::Value>,
     pub flagged: Vec<String>,
     pub erasures: Vec<serde_json::Value>,
     /// A note could not be written here, so the cursor must not move past it.
     pub retry: bool,
+}
+
+/// What `App::weigh` says about one offered note.
+enum Weighed {
+    /// Both hold the same, stamp included.
+    InSync,
+    /// Nobody touched it here since both had the same; the hub's version replaces it.
+    Take,
+    /// Changed here, not at the hub.
+    Unsent,
+    /// Neither side moved, and the two texts differ only as the write left them.
+    Unchanged,
+    Conflict,
+}
+
+/// What `App::notes_to_offer` found.
+pub(crate) struct Offered {
+    pub notes: Vec<serde_json::Value>,
+    pub skipped_no_bereich: usize,
+    pub skipped_resident: usize,
 }
 
 /// The name form of a link target, for suggesting what the author probably meant.
@@ -7097,7 +7376,9 @@ mod pull_tests {
             wire_note("Not A Name", "arrives first and cannot be written"),
             wire_note("arrives-anyway", "arrives second"),
         ];
-        let pulled = app.apply_pulled(&notes, &[], false, false).unwrap();
+        let pulled = app
+            .apply_pulled(&notes, &[], false, false, &mut SyncState::default(), &[])
+            .unwrap();
 
         assert_eq!(pulled.refused.len(), 1, "{:?}", pulled.refused);
         assert_eq!(pulled.refused[0]["name"], "Not A Name");
@@ -7131,7 +7412,9 @@ fn a_hub_erasure_never_removes_ring_0_or_1() {
         serde_json::json!({ "bereich": "disposition", "name": "regel", "erased_at": "2026-11-20T00:00:00Z" }),
         serde_json::json!({ "bereich": "disposition", "name": "wissen", "erased_at": "2026-11-20T00:00:00Z" }),
     ];
-    let pulled = app.apply_pulled(&[], &erased, true, false).unwrap();
+    let pulled = app
+        .apply_pulled(&[], &erased, true, false, &mut SyncState::default(), &[])
+        .unwrap();
     assert!(r0.is_file(), "ring 0 stays: {:?}", pulled.erasures);
     assert_eq!(pulled.erasures[0]["removed"], false);
     assert!(pulled.erasures[0]["kept"].is_string());
@@ -7179,6 +7462,8 @@ fn a_hub_erasure_removes_only_a_note_of_its_own_bereich() {
             &[marker("gehalt"), marker("notiz"), marker("tour")],
             true,
             false,
+            &mut SyncState::default(),
+            &[],
         )
         .unwrap();
     assert!(

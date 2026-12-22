@@ -46,8 +46,11 @@ pub mod report;
 pub mod service;
 pub mod store;
 pub mod sync_access;
+pub mod synced;
 pub mod tls;
 
+#[cfg(test)]
+mod sync_tests;
 #[cfg(test)]
 mod tests;
 
@@ -215,6 +218,11 @@ pub struct WireNote {
     /// two machines that never saw each other, which last-write-wins cannot.
     #[serde(default)]
     pub based_on: Option<String>,
+    /// `synced::content_hash` of that version. Two texts can carry one stamp (a hand edit
+    /// keeps it), so the stamp alone does not say what the sender saw. Absent from clients up
+    /// to 0.13.3, which are taken at their stamp as before.
+    #[serde(default)]
+    pub based_on_content: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -565,6 +573,7 @@ pub fn ingest_notes(
             &n.frontmatter,
             &n.body,
             n.based_on.as_deref(),
+            n.based_on_content.as_deref(),
             &device.id,
             now,
         ) {

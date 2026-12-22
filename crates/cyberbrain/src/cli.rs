@@ -1019,6 +1019,10 @@ pub enum HubCommand {
         /// Also delete notes the hub says were erased.
         #[arg(long)]
         apply_erasures: bool,
+        /// Replace this note with the hub's version even though it was changed here. What this
+        /// machine wrote is gone after that; copy out first what should stay. Repeatable.
+        #[arg(long, value_name = "NOTE")]
+        take: Vec<String>,
         /// Say what would happen and change nothing.
         #[arg(long)]
         dry_run: bool,

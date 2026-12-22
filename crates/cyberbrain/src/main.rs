@@ -1524,6 +1524,22 @@ fn run_licence(command: &cli::LicenceCommand, out: Out) -> Result<i32> {
     }
 }
 
+/// The notes one side of a sync would not take, each with the reason.
+fn refused_notes(v: &serde_json::Value) -> String {
+    v["refused"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| {
+            format!(
+                "  refused: {}: {}\n",
+                r["name"].as_str().unwrap_or_default(),
+                r["why"].as_str().unwrap_or_default()
+            )
+        })
+        .collect()
+}
+
 /// The hub's commands. Most run a hub and open no store; `enrol` and `push` are the
 /// client's side of the same feature and do open one, which is why the store path comes in
 /// here rather than being reached for globally.
@@ -1977,7 +1993,11 @@ fn run_hub(command: &cli::HubCommand, store: Option<&std::path::Path>, out: Out)
                 let (report, code) =
                     runtime()?.block_on(app.push_notes_to_hub(bereich.as_deref(), *dry_run))?;
                 out.emit(&report, |v| {
-                    format!("{}\n", v["message"].as_str().unwrap_or_default())
+                    format!(
+                        "{}\n{}",
+                        v["message"].as_str().unwrap_or_default(),
+                        refused_notes(v)
+                    )
                 })?;
                 return Ok(code);
             }
@@ -2380,11 +2400,12 @@ fn run_hub(command: &cli::HubCommand, store: Option<&std::path::Path>, out: Out)
 
         HubCommand::Pull {
             apply_erasures,
+            take,
             dry_run,
         } => {
             let app = App::open(store, cli_actor())?;
             let (report, code) =
-                runtime()?.block_on(app.pull_notes_from_hub(*apply_erasures, *dry_run))?;
+                runtime()?.block_on(app.pull_notes_from_hub(*apply_erasures, *dry_run, take))?;
             out.emit(&report, |v| {
                 let mut s = format!("{}\n", v["message"].as_str().unwrap_or_default());
                 for k in v["kept_local"].as_array().cloned().unwrap_or_default() {
@@ -2395,6 +2416,24 @@ fn run_hub(command: &cli::HubCommand, store: Option<&std::path::Path>, out: Out)
                         k["offered"].as_str().unwrap_or_default(),
                     ));
                 }
+                for c in v["conflicts"].as_array().cloned().unwrap_or_default() {
+                    let name = c["name"].as_str().unwrap_or_default();
+                    s.push_str(&format!(
+                        "  conflict: {name} was changed here ({}) and at the hub ({}). Yours was \
+                         left as it is.\n    The hub's version:\n",
+                        c["local"].as_str().unwrap_or_default(),
+                        c["offered"].as_str().unwrap_or_default(),
+                    ));
+                    for line in c["theirs"].as_str().unwrap_or_default().trim().lines() {
+                        s.push_str(&format!("    | {line}\n"));
+                    }
+                    s.push_str(&format!(
+                        "    To take it and drop yours: cyberbrain hub pull --take {name}\n    To \
+                         have yours considered: cyberbrain hub push --notes, then an editor \
+                         decides at the hub\n",
+                    ));
+                }
+                s.push_str(&refused_notes(v));
                 for e in v["erasures"].as_array().cloned().unwrap_or_default() {
                     if e["held_here"].as_bool().unwrap_or(false)
                         && !e["removed"].as_bool().unwrap_or(false)

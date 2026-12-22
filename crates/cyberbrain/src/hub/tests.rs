@@ -55,7 +55,7 @@ const NOW: &str = "2026-09-07T12:00:00Z";
 
 /// A licence that allows collecting, for the tests that are about delivery rather than
 /// about licensing.
-fn collecting() -> LicenceState {
+pub(super) fn collecting() -> LicenceState {
     LicenceState::Valid {
         customer: "Test GmbH".into(),
         seats: 5,
@@ -76,7 +76,13 @@ fn lapsed() -> LicenceState {
 /// Two steps in the product and one line here, because these tests are about what moves
 /// once a bereich is shared and not about who agreed to share it. That agreement has its
 /// own tests, in `sync_access` and in `a_grant_takes_two_people` below.
-fn grant_in_force(hub: &HubStore, id: &str, device: &str, bereich: &str, dir: Direction) {
+pub(super) fn grant_in_force(
+    hub: &HubStore,
+    id: &str,
+    device: &str,
+    bereich: &str,
+    dir: Direction,
+) {
     hub.grant_bereich(id, device, bereich, dir, "r", "admin-1", NOW)
         .unwrap();
     let (council, _) = hub
@@ -3170,6 +3176,7 @@ fn the_same_stamp_with_other_text_is_a_conflict_not_a_resend() {
             front,
             body,
             None,
+            None,
             &d.id,
             NOW,
         )
@@ -3213,6 +3220,7 @@ fn a_conflict_decided_late_does_not_overwrite_a_newer_held_version() {
             "fm",
             body,
             based_on,
+            None,
             &d.id,
             NOW,
         )
@@ -3250,6 +3258,7 @@ fn taking_the_offered_version_takes_its_ring_and_kind() {
         "fm",
         "held",
         None,
+        None,
         &d.id,
         NOW,
     )
@@ -3264,6 +3273,7 @@ fn taking_the_offered_version_takes_its_ring_and_kind() {
             "2026-09-10T11:00:00Z",
             "fm",
             "offered",
+            None,
             None,
             &d.id,
             NOW,
@@ -3584,6 +3594,7 @@ fn a_fetch_returns_only_granted_bereiche() {
             "fm",
             "text",
             None,
+            None,
             if b == "disposition" { &disp.id } else { &hr.id },
             NOW,
         )
@@ -3615,6 +3626,7 @@ fn a_send_only_grant_does_not_let_anything_be_fetched() {
         "fm",
         "text",
         None,
+        None,
         &d.id,
         NOW,
     )
@@ -3639,6 +3651,7 @@ fn a_fetch_reports_what_was_erased() {
         "2026-09-10T09:00:00Z",
         "fm",
         "text",
+        None,
         None,
         &d.id,
         NOW,
@@ -3668,6 +3681,7 @@ fn the_cursor_covers_notes_and_erasures() {
         "2026-09-10T09:00:00Z",
         "fm",
         "text",
+        None,
         None,
         &d.id,
         NOW,
@@ -3705,6 +3719,7 @@ fn a_note_pushed_late_still_reaches_a_device_that_pulled_in_between() {
             updated,
             "fm",
             "text",
+            None,
             None,
             &a.id,
             now,
@@ -3758,6 +3773,7 @@ fn a_new_grant_brings_the_bereichs_older_notes_once() {
             "fm",
             "text",
             None,
+            None,
             &a.id,
             NOW,
         )
@@ -3801,6 +3817,7 @@ fn a_cursor_from_an_older_hub_gets_everything_once() {
         "fm",
         "text",
         None,
+        None,
         &d.id,
         NOW,
     )
@@ -3836,6 +3853,7 @@ fn an_editor_is_offered_the_conflicts_of_their_own_bereiche_only() {
             "fm",
             &format!("was {b} hält"),
             None,
+            None,
             &d.id,
             NOW,
         )
@@ -3850,6 +3868,7 @@ fn an_editor_is_offered_the_conflicts_of_their_own_bereiche_only() {
             "fm",
             &format!("das GEHEIMNIS von {b}"),
             Some("2026-09-10T08:00:00Z"),
+            None,
             &d.id,
             NOW,
         )
@@ -4021,6 +4040,7 @@ fn a_grant_takes_two_people_before_a_note_moves() {
         "2026-09-10T09:00:00Z",
         "fm",
         "Wer am Freitag fährt und warum",
+        None,
         None,
         &theirs.id,
         NOW,

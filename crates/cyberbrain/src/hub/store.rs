@@ -1646,16 +1646,27 @@ impl HubStore {
         frontmatter: &str,
         body: &str,
         based_on: Option<&str>,
+        based_on_content: Option<&str>,
         from_device: &str,
         now: &str,
     ) -> Result<NoteOutcome> {
-        let held: Option<(String, String, String, String)> = ix(self
+        type Held = (String, String, String, String, u8, String);
+        let held: Option<Held> = ix(self
             .conn
             .query_row(
-                "SELECT updated, from_device, frontmatter, body
+                "SELECT updated, from_device, frontmatter, body, ring, kind
                  FROM synced_notes WHERE bereich = ? AND name = ?",
                 params![bereich, name],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                },
             )
             .optional())?;
 
@@ -1676,10 +1687,25 @@ impl HubStore {
                 )?;
                 Ok(NoteOutcome::Stored)
             }
-            Some((held_updated, held_device, held_front, held_body)) => {
+            Some((held_updated, held_device, held_front, held_body, held_ring, held_kind)) => {
+                let hash = |ring: u8, kind: &str, front: &str, body: &str| {
+                    super::synced::wire_hash(name, ring, kind, Some(bereich), front, body)
+                };
+                let held_content = hash(held_ring, &held_kind, &held_front, &held_body);
+                // Saying what is held is not a conflict, and not news either: storing it again
+                // would hand every device the whole bereich after every delivery. The stamp
+                // alone does not say that: a note edited by hand keeps its `updated`, and
+                // taking the stamp for the text dropped that edit without a word.
+                if (updated == held_updated || based_on == Some(held_updated.as_str()))
+                    && hash(ring, kind, frontmatter, body) == held_content
+                {
+                    return Ok(NoteOutcome::Unchanged);
+                }
                 // The sender says which version it started from. Equal means it saw what the
                 // hub holds and moved on from there: a continuation, and safe to take.
-                if based_on == Some(held_updated.as_str()) {
+                if based_on == Some(held_updated.as_str())
+                    && based_on_content.is_none_or(|c| c == held_content)
+                {
                     self.write_synced_note(
                         id,
                         bereich,
@@ -1694,12 +1720,33 @@ impl HubStore {
                     )?;
                     return Ok(NoteOutcome::Stored);
                 }
-                // Byte-identical to what is held is not a conflict, it is a re-send. The stamp
-                // alone does not say that: a note edited by hand keeps its `updated`, and
-                // taking the stamp for the text dropped that edit without a word. The text is
-                // compared as it is, not by digest, because both sides are already in hand.
-                if updated == held_updated && frontmatter == held_front && body == held_body {
-                    return Ok(NoteOutcome::Unchanged);
+                // Offered before and still undecided: one conflict, not one per delivery.
+                // Compared by what it says: a hand edit gets a new stamp each time it is sent.
+                let offered_content = hash(ring, kind, frontmatter, body);
+                let mut stmt = ix(self.conn.prepare(
+                    "SELECT id, COALESCE(offered_ring, ?4), COALESCE(offered_kind, ?5),
+                            offered_frontmatter, offered_body
+                     FROM note_conflicts
+                     WHERE bereich = ?1 AND name = ?2 AND offered_from_device = ?3
+                       AND held_updated = ?6 AND resolved_at IS NULL",
+                ))?;
+                let rows = ix(stmt.query_map(
+                    params![bereich, name, from_device, ring, kind, held_updated],
+                    |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, u8>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, String>(3)?,
+                            r.get::<_, String>(4)?,
+                        ))
+                    },
+                ))?;
+                for row in rows {
+                    let (id, r, k, f, b) = ix(row)?;
+                    if hash(r, &k, &f, &b) == offered_content {
+                        return Ok(NoteOutcome::Conflict { id, held_updated });
+                    }
                 }
                 // Anything else is two machines that did not see each other. Keep both.
                 let cid = format!("nc_{}", cyberbrain_core::NoteId::generate());

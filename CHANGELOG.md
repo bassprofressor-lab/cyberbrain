@@ -19,6 +19,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
   sends `Origin: null` with a form, which the hub refuses. They now say `same-origin`. The
   check on where a form comes from is unchanged. The command line and the deliveries of the
   machines were not affected.
+- **`hub pull` no longer replaces a note you changed.** The newer stamp used to win. If two
+  people changed the same note and one of them pulled before sending, that person's text was
+  gone, without a word. Each machine now remembers what it and the hub last had in common, note
+  by note. Untouched here: the hub's version is taken. Changed here only: kept. Changed on both
+  sides: a conflict, your text stays, the hub's is shown, and the exit code is 1.
+  `hub pull --take <note>` takes the hub's version when you decide to. After such a pull,
+  `hub push --notes` no longer replaces the other person's text at the hub either; it becomes a
+  conflict for an editor. A thousand random runs with two machines lose no text. The first pull
+  after the update asks the hub for everything once; a note changed here and not sent may come
+  up as a conflict then. Update hub and machines in any order.
+- `hub push --notes` names the notes the hub refused and exits 1 for them. It said "0 of 1
+  accepted" and exited 0. Sending the same conflict again no longer opens a second one, and an
+  unchanged note is no longer stored anew, and handed to every other machine, at each delivery.
+- A note from the hub brings its `supersedes` and `superseded_by` along, and never replaces a
+  ring 0 or 1 note of the same name.
 
 ## [0.13.3] - 2026-12-21
 
