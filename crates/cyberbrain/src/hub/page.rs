@@ -546,7 +546,8 @@ fn licence_card(v: &View) -> String {
     let seats = match v.seats {
         Some((used, total)) => format!(
             "<p class=seats><strong>{used}</strong> of <strong>{total}</strong> seat(s) in use \
-             <span class=note>a seat is a device, counted when it is registered</span></p>"
+             <span class=note>a seat is a machine: devices on the same machine share one, and it is \
+             free again when the last of them is revoked</span></p>"
         ),
         None => String::new(),
     };
@@ -650,8 +651,10 @@ fn fleet_card(v: &View) -> String {
         "<section class=card><h2>Devices <span class=\"pill {}\">{}</span></h2>\
          <table><thead><tr><th>Name<th>Rows<th>Last heard from<th>State</tr></thead>\
          <tbody>{rows}</tbody></table>\
-         <p class=note>State, not activity: what a note says never leaves the machine that \
-         holds it.</p>{form}</section>",
+         <p class=note>State, not activity: the rows a device delivers say that a note was \
+         written, not what it says. The text of a note comes here only where the machine has \
+         switched note sharing on and Sharing below has a grant in force for its bereich.</p>\
+         {form}</section>",
         if attention == 0 { "ok" } else { "bad" },
         if attention == 0 {
             "all reporting".to_string()

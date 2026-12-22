@@ -5184,6 +5184,18 @@ async fn an_editor_reads_a_bereich_only_once_somebody_else_has_countersigned_it(
     );
 }
 
+/// The page said "what a note says never leaves the machine that holds it" beside a table of
+/// grants that move note texts, and "a seat is a device" where the licence counts machines.
+#[tokio::test]
+async fn the_page_says_what_the_hub_does_about_texts_and_seats() {
+    let (state, cookie, _dir) = admin_on_page().await;
+    state.hub.lock().unwrap().add_device("tor", NOW).unwrap();
+    let page = page_as(&state, &cookie).await;
+    assert!(!page.contains("never leaves the machine"), "{page}");
+    assert!(page.contains("a grant in force for its bereich"), "{page}");
+    assert!(!page.contains("a seat is a device"), "{page}");
+}
+
 #[tokio::test]
 async fn people_are_added_assigned_and_withdrawn_from_the_page() {
     let (state, cookie, _dir) = admin_on_page().await;

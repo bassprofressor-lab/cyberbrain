@@ -34,6 +34,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
   unchanged note is no longer stored anew, and handed to every other machine, at each delivery.
 - A note from the hub brings its `supersedes` and `superseded_by` along, and never replaces a
   ring 0 or 1 note of the same name.
+- **The hub's page says what the hub does.** "What a note says never leaves the machine" stood
+  beside the grants that share note texts. It now says when a text comes to the hub. A seat is
+  a machine, as the licence counts it, not a device.
+- The desktop program opens the project you pick even when `CYBERBRAIN_STORE` is set in its
+  environment; before, every window showed that one store.
 
 ## [0.13.3] - 2026-12-21
 
