@@ -416,9 +416,10 @@ two of them sharing one token would deliver two chains as one device.
 in order, and the hub says where it stopped. A failed delivery changes nothing locally — the
 next one covers the same ground plus whatever happened since.
 
-`hub push` exits non-zero only for something an operator has to fix. A hub that is not
-collecting (an expired licence) and a gap that a wider period would close are states a timer
-should see and carry on from, and they exit 0 with an explanation.
+`hub push` exits non-zero for something an operator has to fix. A hub that is not collecting
+(an expired licence) is one of those: nothing is lost, since the next delivery after the
+renewal covers the same ground, but it exits 1 so that a timer shows it. A gap that a wider
+period would close exits 0 with an explanation.
 
 Every delivery is itself audited, so a push writes two or three rows of its own — which the
 next one carries. On a quiet machine that is the heartbeat: rows keep arriving, so silence

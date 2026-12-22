@@ -1021,6 +1021,7 @@ fn bash_verdict_on(platform: paths::Platform, cmd: &str) -> Option<BashVerdict> 
 /// configuration. Spelled-around forms count too: `.`/`..`/`//` are folded the way the file
 /// system reads them, and a glob counts when what comes before its first wildcard could
 /// still lead to a guarded path (`.cyberbrain/n*/r0`, `.c*`) (C7, 2026-10-31).
+#[cfg(test)]
 fn guard_of(platform: paths::Platform, word: &str) -> Option<&'static str> {
     guard_with(platform, word, false)
 }

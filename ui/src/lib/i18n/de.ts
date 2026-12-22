@@ -864,6 +864,8 @@ export const de: Dict = {
     placeholder: "Wonach suchst du?",
     aria: "Deine Frage",
     hint: "Frag in eigenen Worten. Ganze Sätze sind in Ordnung.",
+    emptyStore: "Hier steht noch nichts. Lege die erste Notiz an, dann kannst du danach fragen.",
+    emptyStoreAction: "Erste Notiz anlegen",
     examples: ["Dürfen wir freitags ausliefern?", "Wer gibt eine Auslieferung frei?", "Was gilt für Zugangsdaten?"],
     thinking: "sucht…",
     appliesAlways: "Gilt immer, ohne Ausnahme.",

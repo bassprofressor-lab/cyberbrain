@@ -275,6 +275,15 @@ pub fn render(v: &View) -> String {
 
 /// Who may share which bereich, and the form to add one.
 ///
+/// A device in a table: the name people gave it, and the id the commands take under it. One
+/// that is no longer known keeps its id alone.
+fn device_cell(name: Option<&str>, id: &str) -> String {
+    match name {
+        Some(name) => format!("{}<span class=note><br>{}</span>", esc(name), esc(id)),
+        None => esc(id),
+    }
+}
+
 /// A grant is state: a device, a bereich, a direction and a reason. No note text passes
 /// through here, which is why this belongs on the administrator's page while conflicts do
 /// not. The reason field is required by the form as well as by the command, because the
@@ -340,7 +349,13 @@ fn grants_card(v: &View) -> String {
             } else {
                 "off"
             },
-            device = esc(&g.device),
+            device = device_cell(
+                v.fleet
+                    .iter()
+                    .find(|r| r.device.id == g.device)
+                    .map(|r| r.device.name.as_str()),
+                &g.device
+            ),
             bereich = esc(&g.bereich),
             dir = esc(g.direction.as_str()),
             reason = esc(&g.reason),
@@ -701,6 +716,10 @@ tr.pending td{color:var(--dim)} tr.pending td:nth-last-child(2){color:var(--bad)
    exists for was drawn one under the other and the note texts ran off the card. */
 .side-by-side{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
 @media (max-width:720px){.side-by-side{grid-template-columns:1fr}}
+/* On a phone a table scrolls inside its card, and an id or a path breaks where it must. */
+@media (max-width:720px){body{padding:1.2rem .7rem} table{display:block;overflow-x:auto}
+  code,.card,header,footer{overflow-wrap:anywhere} td,th{overflow-wrap:normal}
+  select,input{max-width:100%}}
 .muted{color:var(--dim);font-size:.85rem}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border:1px solid var(--line);
     border-radius:6px;padding:.6rem;font:12.5px ui-monospace,Consolas,monospace;margin:.3rem 0}
@@ -808,6 +827,12 @@ pub struct SigningView<'a> {
 pub fn signing_page(v: &SigningView<'_>) -> String {
     use super::access::{RequestState, Role};
     let signing = v.role == Role::Countersigner;
+    let named = |id: &str| {
+        v.devices
+            .iter()
+            .find(|(d, _)| d == id)
+            .map(|(_, name)| name.as_str())
+    };
     let mut h = String::from(HEAD);
     h.push_str(&format!(
         "<header><h1>{title}</h1></header>\
@@ -844,7 +869,7 @@ pub fn signing_page(v: &SigningView<'_>) -> String {
                     "<tr><td>{d}<td>{b}<td>{dir}<td>{why}<td>{by}\
                      <td><form method=post action=\"/grants/{id}/approve\">\
                      <button type=submit>Countersign</button></form></tr>",
-                    d = esc(&g.device),
+                    d = device_cell(named(&g.device), &g.device),
                     b = esc(&g.bereich),
                     dir = esc(g.direction.as_str()),
                     why = esc(&g.reason),
@@ -936,7 +961,7 @@ pub fn signing_page(v: &SigningView<'_>) -> String {
         );
         for (r, state) in &v.requests {
             let what = match &r.device {
-                Some(d) => esc(d),
+                Some(d) => device_cell(named(d), d),
                 None => "every device".to_string(),
             };
             let state_text = match state {

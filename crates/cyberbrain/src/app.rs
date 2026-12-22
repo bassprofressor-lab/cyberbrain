@@ -60,6 +60,27 @@ use std::time::Instant;
 /// Name of the manifest the embedder is verified against, next to the two model files.
 /// Core's config carries no digest fields (see the report), so the manifest lives with the
 /// artefact: `<model_dir>/manifest.json` = `{"weights_blake3": ..., "tokenizer_blake3": ...}`.
+/// What `hub push` exits with when the hub took nothing because it is not collecting (an
+/// expired licence). It was 0, so a timer stayed green for as long as nobody looked, while
+/// not one row arrived. Nothing is lost, but somebody has to renew the licence.
+const NOT_COLLECTING_EXIT: i32 = 1;
+
+/// Written into a new store. The notes and the configuration belong in a repository if the
+/// operator wants them there; the databases, the key and the daemon's socket never do.
+const STORE_GITIGNORE: &str = "\
+# Written by `cyberbrain init`. Notes and cyberbrain.toml are left to you.
+audit.db*
+cyberbrain.db*
+search-audit.db*
+keys/
+models/
+sessions/
+usage.jsonl
+load.jsonl
+daemon.sock
+.lock
+";
+
 pub const MANIFEST_FILE: &str = "manifest.json";
 
 /// Set by `serve` on the processes its command line starts, when the served store refuses
@@ -1650,6 +1671,15 @@ impl App {
         if let Some(old) = crate::audit_anchor::path_for(path) {
             let _ = std::fs::remove_file(old);
         }
+        // Before the databases exist: from here on a `git add` in the project takes the notes
+        // and the configuration, and not a log and an index that change with every command.
+        let ignore = path.join(".gitignore");
+        if !ignore.exists() {
+            std::fs::write(&ignore, STORE_GITIGNORE).map_err(|e| Error::Io {
+                path: ignore.clone(),
+                source: e,
+            })?;
+        }
         let sink =
             Arc::new(StoreAuditSink::new(AuditStore::open(&audit_db)?).guarding(path, key.clone()));
         let index_db = path.join(DB_FILE);
@@ -1677,6 +1707,8 @@ impl App {
             index_db,
             audit_key: key.as_ref().map(|k| k.fingerprint()),
             next_steps: vec![
+                "connect it to your agent: cyberbrain install --client claude-code (or claude-desktop, codex)"
+                    .into(),
                 "write a note:   cyberbrain write --ring 2 --kind knowledge --name first-note --body 'what you learned'"
                     .into(),
                 "index the tree: cyberbrain scan".into(),
@@ -2590,6 +2622,20 @@ impl App {
                 &bereiche,
                 result.hits.len(),
             )?;
+        }
+        // Notes copied in from another machine are files the index has not read, and the
+        // answer was a bare "no hits". Looked at only when nothing was found, because it
+        // reads the whole tree. No number: a reader who may see one bereich would learn how
+        // much there is in the others.
+        if result.hits.is_empty() {
+            let (not_indexed, changed, _, _) = self.staleness()?;
+            if not_indexed + changed > 0 {
+                result.caveats.push(
+                    "there are notes on disk the index has not read; run `cyberbrain scan` and \
+                     ask again"
+                        .into(),
+                );
+            }
         }
         if let EmbedderState::Absent { reason } = embedder_state {
             result
@@ -5600,9 +5646,8 @@ impl App {
 
     /// Deliver audit rows to the hub this store was enrolled with.
     ///
-    /// Returns the report and the exit code. A hub that is not collecting, and a gap it can
-    /// still close, are **not** failures of this command: they are states a timer should see
-    /// and carry on from. Only something the operator has to fix exits non-zero.
+    /// Returns the report and the exit code. A gap it can still close is **not** a failure of
+    /// this command, a hub that is not collecting is: see [`NOT_COLLECTING_EXIT`].
     /// Offer this store's notes to the hub.
     ///
     /// The selection lives here and only here: rings 2 to 4, and only notes that carry a
@@ -6390,7 +6435,7 @@ impl App {
             }
             Reply::NotCollecting(m) => {
                 v["message"] = serde_json::json!(format!("the hub is not collecting: {m}"));
-                0
+                NOT_COLLECTING_EXIT
             }
             Reply::Gap { expected } => {
                 v["message"] = serde_json::json!(format!("the hub expected {expected}"));
@@ -6460,7 +6505,7 @@ impl App {
                     "state": "not-collecting",
                     "message": format!("{m}\nNothing was lost; this store keeps its rows."),
                 }),
-                0,
+                NOT_COLLECTING_EXIT,
             ),
             Reply::Gap { expected } => (
                 serde_json::json!({
@@ -7813,6 +7858,63 @@ mod duplicate_tests {
     /// The same store, as an agent whose session start injected rings 0 and 1.
     fn agent(op: &App) -> App {
         App::open(Some(op.root()), Actor::Agent("claude-code:test".into())).unwrap()
+    }
+
+    #[test]
+    fn notes_that_were_copied_in_are_said_to_need_a_scan() {
+        let (_d, app) = store();
+        write(&app, Ring::Knowledge, "tor", "Das Tor klemmt bei Frost.");
+        let hint = |r: &RecallResult| r.caveats.iter().any(|c| c.contains("cyberbrain scan"));
+        let r = recall(&app, "Gabelstapler", None);
+        assert!(r.hits.is_empty() && !hint(&r), "{:?}", r.caveats);
+
+        let (_d2, other) = store();
+        write(
+            &other,
+            Ring::Knowledge,
+            "stapler",
+            "Der Gabelstapler steht in Halle zwei.",
+        );
+        let file = Path::new("notes/r2/stapler.md");
+        std::fs::copy(other.root().join(file), app.root().join(file)).unwrap();
+        let r = recall(&app, "Gabelstapler", None);
+        assert!(r.hits.is_empty() && hint(&r), "{:?}", r.caveats);
+        app.scan(ScanOptions::default()).unwrap();
+        let r = recall(&app, "Gabelstapler", None);
+        assert!(!r.hits.is_empty() && !hint(&r), "{:?}", r.caveats);
+    }
+
+    /// `git add` in a project took the audit log and the index with it.
+    #[test]
+    fn a_new_store_keeps_its_databases_out_of_git_and_names_install() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path().join(".cyberbrain");
+        let report = App::init(&root, &Actor::Operator).unwrap();
+        assert!(report.next_steps[0].contains("cyberbrain install"));
+        let text = crate::render::init(&report);
+        assert!(
+            text.find("Audit key").unwrap() < text.find("Next steps").unwrap(),
+            "{text}"
+        );
+        let app = App::open(Some(&root), Actor::Operator).unwrap();
+        write(&app, Ring::Knowledge, "tor", "Das Tor klemmt.");
+        let git = |args: &[&str]| {
+            let o = std::process::Command::new("git")
+                .args(args)
+                .current_dir(project.path())
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{o:?}");
+            String::from_utf8(o.stdout).unwrap()
+        };
+        git(&["init", "-q"]);
+        git(&["add", "-A"]);
+        let taken = git(&["ls-files"]);
+        assert!(
+            taken.contains("notes/r2/tor.md") && taken.contains("cyberbrain.toml"),
+            "{taken}"
+        );
+        assert!(!taken.contains(".db") && !taken.contains("keys"), "{taken}");
     }
 
     /// A snapshot is the conversation about a thing and shares its words; in the store this

@@ -12,7 +12,7 @@ import { href, navigate, queryFromRoute, type Route } from "@/lib/router";
 import { answerParts, pickAnswer } from "@/lib/answer";
 import { hasSkippedCheck } from "@/lib/errors";
 import { Markdown } from "@/lib/markdown";
-import { toApiError, useAsync } from "@/lib/useAsync";
+import { toApiError, useAsync, type AsyncState } from "@/lib/useAsync";
 
 /**
  * Simple mode's search: a question, one answer, and where it came from.
@@ -35,6 +35,9 @@ export function AskScreen({ route }: { route: Route }) {
   const [error, setError] = useState<ApiError | null>(null);
   const [loading, setLoading] = useState(false);
   const gen = useRef(0);
+  const status = useAsync<StatusReport>(() => api.status(), []);
+  // Examples in a store without a note are questions that cannot be answered.
+  const emptyStore = status.data?.store.notes === 0;
 
   // A new address (Back, Forward, a shared link, the link from the start page) replaces the
   // question; this component stays mounted across it.
@@ -103,7 +106,16 @@ export function AskScreen({ route }: { route: Route }) {
           <p className="mt-2 text-2xs text-fg-faint">{t.ask.hint}</p>
         </div>
 
-        {!q.trim() ? (
+        {emptyStore && !hits.length ? (
+          <div className="flex flex-col items-start gap-3">
+            <p className="text-sm text-fg-muted">{t.ask.emptyStore}</p>
+            <button className="btn" onClick={() => navigate(href("notes", null, { new: 1 }))}>
+              {t.ask.emptyStoreAction}
+            </button>
+          </div>
+        ) : null}
+
+        {!q.trim() && status.data && !emptyStore ? (
           <div className="flex flex-wrap gap-2">
             {t.ask.examples.map((ex) => (
               <button key={ex} className="chip-quiet" onClick={() => setQ(ex)}>
@@ -167,13 +179,13 @@ export function AskScreen({ route }: { route: Route }) {
             "no warning" may then mean nothing. */}
         {answer && hasSkippedCheck(result?.caveats ?? []) ? <p className="text-2xs text-warn">{t.ask.checkSkipped}</p> : null}
 
-        {q.trim() && !loading && !error && result && !hits.length ? (
+        {q.trim() && !loading && !error && result && !hits.length && !emptyStore ? (
           <Empty title={t.ask.nothing(q.trim())} icon="search">
             {t.ask.nothingHint}
           </Empty>
         ) : null}
 
-        <HealthLine />
+        <HealthLine status={status} />
       </div>
     </div>
   );
@@ -198,9 +210,8 @@ function AnswerText({ text }: { text: string }) {
  * attention. Everything behind that answer is a click away, in the mode where it means
  * something.
  */
-function HealthLine() {
+function HealthLine({ status: s }: { status: AsyncState<StatusReport> }) {
   const t = useT();
-  const s = useAsync<StatusReport>(() => api.status(), []);
   const d = s.data;
   // No answer is not a healthy answer. This used to default to "in order" whenever there was
   // no data, so a status call that failed showed a green dot: the one line whose job is to

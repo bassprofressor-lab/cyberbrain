@@ -1060,9 +1060,14 @@ fn a_signature_reads_as_a_name_and_not_as_an_id() {
         assignments: Vec::new(),
         names: hub.principal_names().unwrap(),
         log: hub.hub_events(1000).unwrap(),
-        devices: Vec::new(),
+        devices: vec![(device.id.clone(), "leitstand-7".into())],
         flash: None,
     });
+    // Sharing listed ids where people know machines by name.
+    for (page, name) in [(&operator, device.name.as_str()), (&signing, "leitstand-7")] {
+        let cell = format!("<td>{name}<span class=note><br>{}</span>", device.id);
+        assert!(page.contains(&cell), "{page}");
+    }
     assert!(
         signing.matches("A. Weber").count() >= 2,
         "the grant and the purge were written by a person: {signing}"

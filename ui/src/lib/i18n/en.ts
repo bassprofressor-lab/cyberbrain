@@ -875,6 +875,8 @@ export const en = {
     placeholder: "What are you looking for?",
     aria: "Your question",
     hint: "Ask in your own words. Whole sentences are fine.",
+    emptyStore: "Nothing is written here yet. Write the first note, then you can ask about it.",
+    emptyStoreAction: "Write the first note",
     examples: ["Can we release on a Friday?", "Who signs off a release?", "What applies to credentials?"],
     thinking: "looking…",
     appliesAlways: "Applies always, no exceptions.",

@@ -19,7 +19,7 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 
 pub fn init(r: &InitReport) -> String {
     let mut s = format!(
-        "Created a store at {}\n  config: {}\n  audit record: {}\n  index cache: {}\n\nNext steps:\n",
+        "Created a store at {}\n  config: {}\n  audit record: {}\n  index cache: {}\n",
         Slash(&r.store),
         Slash(&r.config),
         Slash(&r.audit_db),
@@ -39,6 +39,7 @@ pub fn init(r: &InitReport) -> String {
              --init` makes one.\n\n",
         ),
     }
+    s.push_str("Next steps:\n");
     for step in &r.next_steps {
         let _ = writeln!(s, "  - {step}");
     }

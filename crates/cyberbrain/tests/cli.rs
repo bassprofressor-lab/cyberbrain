@@ -6531,3 +6531,83 @@ fn clear_evidence_removes_sources_and_date() {
         "clearing and setting at once is refused"
     );
 }
+
+/// A hub without a valid licence answers 503 and takes nothing. The command said so and
+/// exited 0, so a timer stayed green while not one row or note arrived.
+#[test]
+fn a_push_to_a_hub_that_collects_nothing_is_not_a_success() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut r = BufReader::new(stream);
+            let (mut line, mut length) = (String::new(), 0usize);
+            while r.read_line(&mut line).is_ok_and(|n| n > 2) {
+                if let Some(v) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+                line.clear();
+            }
+            let _ = r.read_exact(&mut vec![0; length]);
+            let body = r#"{"error":"the licence expired on 2026-11-30"}"#;
+            let _ = write!(
+                r.get_mut(),
+                "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+
+    let cb = Cb::new();
+    let config = cb.store.join("cyberbrain.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let text = text
+        .replace(
+            "[hub]\n",
+            &format!("[hub]\nurl = \"{url}\"\ndevice = \"dev_x\"\n"),
+        )
+        .replace("allow_note_sync = false", "allow_note_sync = true");
+    std::fs::write(&config, text).unwrap();
+    let push = |extra: &[&str]| {
+        let home = cb.store.join("home");
+        let out = Cb::bin()
+            .env("CYBERBRAIN_HUB_TOKEN", "cbd_test")
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &home)
+            .env("APPDATA", &home)
+            .arg("--store")
+            .arg(&cb.store)
+            .args(["hub", "push"])
+            .args(extra)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout).into_owned()
+            + &String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains("the licence expired"), "{said}");
+        out.status.code()
+    };
+    assert_eq!(push(&[]), Some(1));
+    write_note(&cb);
+    assert_eq!(push(&["--notes"]), Some(1));
+}
+
+fn write_note(cb: &Cb) {
+    let out = Cb::bin()
+        .arg("--store")
+        .arg(&cb.store)
+        .args([
+            "write",
+            "--ring",
+            "2",
+            "--kind",
+            "knowledge",
+            "--name",
+            "tor",
+        ])
+        .args(["--bereich", "tor", "--body", "Das Tor klemmt."])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}

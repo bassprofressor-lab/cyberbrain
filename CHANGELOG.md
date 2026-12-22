@@ -37,6 +37,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 - **The hub's page says what the hub does.** "What a note says never leaves the machine" stood
   beside the grants that share note texts. It now says when a text comes to the hub. A seat is
   a machine, as the licence counts it, not a device.
+- `hub push` to a hub without a valid licence exits 1. It said that nothing was taken and
+  exited 0, so a timer stayed green.
+- `recall` says that a `cyberbrain scan` is due when it finds nothing and there are notes on
+  disk the index has not read, as after copying notes in from another machine.
+- `init` writes a `.gitignore` into the store, so `git add` no longer takes `audit.db`,
+  `cyberbrain.db` and what belongs to them. Existing stores are not touched. It also names
+  `cyberbrain install` first and prints the audit key before the steps, not between their
+  heading and them.
+- The hub's page names devices in the tables of grants and requests, with the id under the
+  name, and tables scroll inside their card on a phone.
+- The simple view of an empty store offers to write the first note. It suggested "Can we
+  release on a Friday?", which nothing in the store could answer.
 - **`recall` finds more when it is asked a question.** A question in a sentence now weighs
   meaning twice against words, since half its words are "how", "what", "the"; a list of
   keywords is ranked as before. Snapshots kept before a compaction are left out, `recall

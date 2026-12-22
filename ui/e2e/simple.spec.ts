@@ -102,3 +102,19 @@ test("an empty store says it is empty, and says how that changes", async ({ page
     fresh.stop();
   }
 });
+
+/** The examples are questions, and in a store without a note none of them has an answer. */
+test("an empty store offers the first note, not questions it cannot answer", async ({ page }) => {
+  const fresh = await serve();
+  try {
+    await page.goto(fresh.url);
+    await expect(page.getByText(/Nothing is written here yet/i)).toBeVisible();
+    await expect(page.getByRole("button", { name: /release on a Friday/i })).toHaveCount(0);
+    await page.getByRole("button", { name: /Write the first note/i }).click();
+    await expect(page).toHaveURL(/#\/notes\?new=1$/);
+  } finally {
+    fresh.stop();
+  }
+  await page.goto(running.url);
+  await expect(page.getByRole("button", { name: /release on a Friday/i })).toBeVisible();
+});
