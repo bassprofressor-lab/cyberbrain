@@ -12,14 +12,13 @@
 //! Arguments that exist only over MCP (`choice`, `expected_updated`) have no CLI twin and
 //! are described in `tools.rs`; that text is the only copy, so it is not a duplicate.
 
-use crate::cli::Cli;
-use clap::CommandFactory;
+use crate::cli::tree;
 
 /// The `about` of `cyberbrain <cmd>`, or a loud placeholder if the subcommand has none.
 /// The placeholder is deliberately ugly: a tool whose description reads like that gets
 /// fixed, whereas an empty string gets shipped.
 pub fn about(cmd: &str) -> String {
-    let cli = Cli::command();
+    let cli = tree();
     match cli.find_subcommand(cmd).and_then(|s| s.get_about()) {
         Some(a) => a.to_string(),
         None => format!("(no description: `cyberbrain {cmd}` has no help text in cli.rs)"),
@@ -28,7 +27,7 @@ pub fn about(cmd: &str) -> String {
 
 /// The help of argument `arg` of `cyberbrain <cmd>`, if the CLI documents it.
 pub fn arg_help(cmd: &str, arg: &str) -> Option<String> {
-    let cli = Cli::command();
+    let cli = tree();
     let sub = cli.find_subcommand(cmd)?;
     sub.get_arguments()
         .find(|a| a.get_id().as_str() == arg)

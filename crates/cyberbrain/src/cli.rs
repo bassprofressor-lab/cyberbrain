@@ -33,6 +33,24 @@ pub struct Cli {
     pub command: Command,
 }
 
+/// The command tree, built once and on the program's own stack.
+///
+/// Building it recurses with a frame that holds every subcommand, which in a debug build no
+/// longer fits the 2 MB of a test thread, nor of a runtime's worker (seen when `backup` and
+/// `restore` came in, 2026-12-22; before that `serve/command.rs`, 0.13.0).
+pub fn tree() -> &'static clap::Command {
+    static TREE: std::sync::OnceLock<clap::Command> = std::sync::OnceLock::new();
+    TREE.get_or_init(|| {
+        std::thread::Builder::new()
+            .name("cyberbrain-command-tree".to_string())
+            .stack_size(crate::STACK_BYTES)
+            .spawn(<Cli as clap::CommandFactory>::command)
+            .ok()
+            .and_then(|t| t.join().ok())
+            .unwrap_or_else(<Cli as clap::CommandFactory>::command)
+    })
+}
+
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Create a store and write a commented configuration file.
@@ -801,17 +819,16 @@ impl From<NoteKindArg> for cyberbrain_core::NoteKind {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clap::CommandFactory;
 
     #[test]
     fn the_command_surface_is_well_formed() {
-        Cli::command().debug_assert();
+        tree().clone().debug_assert();
     }
 
     /// SPEC §8 lists the commands; this pins the list so one cannot quietly disappear.
     #[test]
     fn every_command_in_the_spec_is_reachable() {
-        let cmd = Cli::command();
+        let cmd = tree();
         let names: Vec<&str> = cmd.get_subcommands().map(|s| s.get_name()).collect();
         for expected in [
             "init", "scan", "recall", "find", "write", "forget", "doctor", "status", "export",
@@ -828,7 +845,7 @@ mod tests {
     /// catalogue existed from the first profile and was reachable from nowhere for months.
     #[test]
     fn the_policy_surface_can_print_what_it_claims() {
-        let cmd = Cli::command();
+        let cmd = tree();
         let policy = cmd.find_subcommand("policy").unwrap();
         let subs: Vec<&str> = policy.get_subcommands().map(|s| s.get_name()).collect();
         for expected in [
@@ -846,7 +863,7 @@ mod tests {
     /// Every state-changing command takes --dry-run (SPEC §8).
     #[test]
     fn state_changing_commands_offer_dry_run() {
-        let cmd = Cli::command();
+        let cmd = tree();
         for name in ["scan", "write", "forget", "import"] {
             let sub = cmd.find_subcommand(name).unwrap();
             assert!(

@@ -369,8 +369,7 @@ async fn tools_list_offers_the_five_tools_with_schemas() {
 /// `recall_id`, the help of `recall --id`).
 #[test]
 fn tool_descriptions_are_the_cli_help_verbatim() {
-    use clap::CommandFactory;
-    let cli = crate::cli::Cli::command();
+    let cli = crate::cli::tree();
     for t in tools::catalogue() {
         let first = t.description.split("\n\n").next().unwrap();
         let expected = match t.name {
