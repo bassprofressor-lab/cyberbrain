@@ -37,6 +37,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 - **The hub's page says what the hub does.** "What a note says never leaves the machine" stood
   beside the grants that share note texts. It now says when a text comes to the hub. A seat is
   a machine, as the licence counts it, not a device.
+- **The shell guard reads commands the way the shell does.** It stopped regular expressions
+  that hold `.*` and read them as the store's path: about 210 of its 241 refusals over 50,242
+  commands real sessions ran. It now refuses 33 of them. In return it sees what went past it
+  before: a write behind `if … then`, `for … do`, `{ … }`, `timeout`, `nice`, a line continued
+  with a backslash, backticks and `bash -lc`. Of 16,492 generated commands that really changed
+  a store, it lets 3,890 through instead of 6,097. Five of those it stopped before: a pattern
+  like `.[c]*` inside Python code fed through a here-document. `chmod`, `touch`,
+  `while read f` and loop variables still go past it. It is a brake, not a lock.
 - The desktop program opens the project you pick even when `CYBERBRAIN_STORE` is set in its
   environment; before, every window showed that one store.
 

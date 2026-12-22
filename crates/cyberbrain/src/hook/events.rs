@@ -850,6 +850,9 @@ fn bash_verdict(cmd: &str) -> Option<BashVerdict> {
 
 /// [`bash_verdict`] for a given platform's file names, so each is tested on every host.
 fn bash_verdict_on(platform: paths::Platform, cmd: &str) -> Option<BashVerdict> {
+    // As typed: a backtick in a here-document's prose (`sudo ./install.sh`) is no command.
+    let sheds = simple_commands(cmd).iter().any(|w| drops_marker(w)) || ps_drops_marker(cmd);
+    let cmd = &plain_lines(cmd);
     let words: Vec<&str> = cmd
         .split(|c: char| c.is_whitespace() || ";|&()`'\"".contains(c))
         .filter(|t| !t.is_empty())
@@ -860,7 +863,6 @@ fn bash_verdict_on(platform: paths::Platform, cmd: &str) -> Option<BashVerdict> 
     // line, the name in a note's quoted body was refused as if it were dropped (C33,
     // 2026-10-31), and `grep '^CLAUDECODE='` before that. A quoted `sh -c` script is judged
     // as a command line of its own (`opaque_writes`).
-    let sheds = simple_commands(cmd).iter().any(|w| drops_marker(w)) || ps_drops_marker(cmd);
     let calls = words
         .iter()
         .any(|t| t.rsplit('/').next() == Some("cyberbrain"));
@@ -912,7 +914,7 @@ fn bash_verdict_on(platform: paths::Platform, cmd: &str) -> Option<BashVerdict> 
     // Backslashes count as separators everywhere (a Windows path in a command reads
     // `.cyberbrain\notes\r0`), and on Windows and macOS case does not count either, as it
     // does not for the file system there.
-    let guarded = |t: &str| guard_of(platform, t);
+    let guarded = |t: &str, dot: bool| guard_with(platform, t, dot);
     // Command by command, and within a command only the arguments that program writes to.
     // The first version looked for a writing program and a guarded path anywhere in the
     // line, and refused `rm -rf /tmp/x; tar -cf - .cyberbrain` and `cp -a .cyberbrain /tmp`
@@ -924,7 +926,9 @@ fn bash_verdict_on(platform: paths::Platform, cmd: &str) -> Option<BashVerdict> 
                 .split_whitespace()
                 .map(|w| w.trim_matches(['\'', '"']))
                 .collect();
-            write_targets(&words)
+            // git resolves a pattern itself, so quoting it changes nothing.
+            let dot = program(&words).is_some_and(|(p, _)| p == "git");
+            write_targets(&words).into_iter().map(move |t| (t, dot))
         });
     // A redirect only counts when it points into the guarded path, so that
     // `cat notes/r0/x.md 2>/dev/null` stays a read.
@@ -932,7 +936,10 @@ fn bash_verdict_on(platform: paths::Platform, cmd: &str) -> Option<BashVerdict> 
         let rest = cmd[i + 1..].trim_start_matches(['>', '|']).trim_start();
         rest.split(|c: char| c.is_whitespace() || ";|&".contains(c))
             .next()
+            .map(|t| (t, false))
     });
+    let expanded = expanded_targets(cmd);
+    let expanded = expanded.iter().map(|t| (t.as_str(), true));
     // A relative target after `cd`/`pushd` is read against every directory changed into:
     // `cd .cyberbrain/notes && echo x > r0/x.md` (C7, 2026-10-31). Over-reading is fail-safe.
     let dirs: Vec<&str> = cmd
@@ -947,15 +954,15 @@ fn bash_verdict_on(platform: paths::Platform, cmd: &str) -> Option<BashVerdict> 
         })
         .collect();
     let mut hits: Vec<(String, &'static str)> = Vec::new();
-    for t in written.chain(redirected) {
-        if let Some(d) = guarded(t) {
+    for (t, dot) in written.chain(redirected).chain(expanded) {
+        if let Some(d) = guarded(t, dot) {
             hits.push((t.to_string(), d));
             continue;
         }
         let relative = !t.starts_with(['/', '~', '$', '\\']) && !t.contains(':');
         for dir in dirs.iter().filter(|_| relative) {
             let joined = format!("{}/{t}", dir.trim_end_matches('/'));
-            if let Some(d) = guarded(&joined) {
+            if let Some(d) = guarded(&joined, dot) {
                 hits.push((joined, d));
                 break;
             }
@@ -1015,6 +1022,15 @@ fn bash_verdict_on(platform: paths::Platform, cmd: &str) -> Option<BashVerdict> 
 /// system reads them, and a glob counts when what comes before its first wildcard could
 /// still lead to a guarded path (`.cyberbrain/n*/r0`, `.c*`) (C7, 2026-10-31).
 fn guard_of(platform: paths::Platform, word: &str) -> Option<&'static str> {
+    guard_with(platform, word, false)
+}
+
+/// [`guard_of`], and whether a wildcard behind nothing but a dot counts (`.*`, `.[c]*`). It
+/// does where something expands it: the shell for an unquoted word, git and `find` for a
+/// quoted one. Everywhere else it is a regular expression (`sed -i '5s/.*/x/'`), and refusing
+/// those was most of what this hook refused (2026-12-22: about 210 of 240 refusals in 50,200
+/// real commands).
+fn guard_with(platform: paths::Platform, word: &str, dot: bool) -> Option<&'static str> {
     let mut t = word.trim_matches(['\'', '"']).replace('\\', "/");
     if platform.folds_case() {
         t = t.to_lowercase();
@@ -1057,6 +1073,9 @@ fn guard_of(platform: paths::Platform, word: &str) -> Option<&'static str> {
     let mut verdict = None;
     let starts = std::iter::once(0).chain(head.match_indices('/').map(|(k, _)| k + 1));
     for tail in starts.map(|k| &head[k..]).filter(|t| !t.is_empty()) {
+        if tail == "." && !dot {
+            continue;
+        }
         for (full, d) in LEADS {
             // Without the store's name a lead needs a directory in it: `a*` is not `audit.db`.
             if !full.starts_with(".cyberbrain") && !tail.contains('/') {
@@ -1123,19 +1142,38 @@ fn fold_dots(t: &str) -> String {
 /// words with the quotes taken off. Backslashes are kept as they are (a Windows path is full
 /// of them). Enough to find a quoted script argument whole; not a shell parser.
 fn simple_commands(cmd: &str) -> Vec<Vec<String>> {
+    split_commands(cmd, false).0
+}
+
+/// [`simple_commands`], and whether every quote closed. With `blank`, a wildcard inside quotes
+/// is taken out of its word, since the shell does not expand it, and a `$( )` inside double
+/// quotes is read as the commands it is.
+fn split_commands(cmd: &str, blank: bool) -> (Vec<Vec<String>>, bool) {
+    let mut outer: Vec<Option<char>> = Vec::new();
+    let mut before = ' ';
     let mut out = Vec::new();
     let mut current: Vec<String> = Vec::new();
     let mut word = String::new();
     let mut in_word = false;
     let mut quote: Option<char> = None;
     for c in cmd.chars() {
+        let last = std::mem::replace(&mut before, c);
+        let mut within = None;
         if let Some(q) = quote {
             if c == q {
                 quote = None;
-            } else {
-                word.push(c);
+                continue;
             }
-            continue;
+            if !(blank && q == '"' && c == '(' && last == '$') {
+                word.push(if blank && "*?[{>".contains(c) {
+                    '\u{1}'
+                } else {
+                    c
+                });
+                continue;
+            }
+            within = Some(q);
+            quote = None;
         }
         match c {
             '\'' | '"' => {
@@ -1149,6 +1187,12 @@ fn simple_commands(cmd: &str) -> Vec<Vec<String>> {
                 }
                 if !current.is_empty() {
                     out.push(std::mem::take(&mut current));
+                }
+                // What a `(` was opened in: a double quote, or nothing.
+                match c {
+                    '(' => outer.push(within),
+                    ')' => quote = outer.pop().flatten(),
+                    _ => {}
                 }
             }
             c if c.is_whitespace() => {
@@ -1169,6 +1213,107 @@ fn simple_commands(cmd: &str) -> Vec<Vec<String>> {
     if !current.is_empty() {
         out.push(current);
     }
+    (out, quote.is_none() && outer.iter().all(Option::is_none))
+}
+
+/// The command as the shell reads its lines: a backslash at the end of one joins it to the
+/// next, and a backtick outside single quotes starts or ends a command, like `$( )`.
+fn plain_lines(cmd: &str) -> String {
+    let mut out = String::with_capacity(cmd.len());
+    let mut quote: Option<char> = None;
+    let mut chars = cmd.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if quote != Some('\'') && chars.peek() == Some(&'\n') => {
+                chars.next();
+                out.push(' ');
+            }
+            '`' if quote != Some('\'') => out.push_str(" ; "),
+            c => {
+                if c == '\'' || c == '"' {
+                    quote = match quote {
+                        None => Some(c),
+                        Some(q) if q == c => None,
+                        q => q,
+                    };
+                }
+                out.push(c);
+            }
+        }
+    }
+    out
+}
+
+const SHELLS: [&str; 5] = ["sh", "bash", "zsh", "dash", "ksh"];
+
+/// The command without the here-documents that are only data. One stays when a shell is named
+/// anywhere in the command (it may be fed the text, or run the file it is written to), or when
+/// the shell expands it and there is a `$( )` in it.
+fn without_data(cmd: &str) -> String {
+    let runs_shell = cmd
+        .split(|c: char| c.is_whitespace() || ";|&()'\"/".contains(c))
+        .any(|w| SHELLS.contains(&w));
+    if runs_shell || !cmd.contains("<<") {
+        return cmd.to_string();
+    }
+    let lines: Vec<&str> = cmd.lines().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while let Some(line) = lines.get(i) {
+        out.push_str(line);
+        out.push('\n');
+        i += 1;
+        let tag = line
+            .split_once("<<")
+            .map(|(_, r)| r.trim_start_matches('-').trim_start())
+            .filter(|r| !r.starts_with('<'))
+            .and_then(|r| {
+                r.split(|c: char| c.is_whitespace() || ";|&()<>".contains(c))
+                    .next()
+            })
+            .unwrap_or_default();
+        let name = tag.replace(['\'', '"', '\\'], "");
+        let end = lines[i..]
+            .iter()
+            .position(|l| !name.is_empty() && l.trim_start_matches('\t') == name);
+        if let Some(end) = end {
+            let expands = name == tag && lines[i..i + end].iter().any(|l| l.contains("$("));
+            if !expands {
+                i += end + 1;
+            }
+        }
+    }
+    out
+}
+
+/// What the command writes to under a wildcard that is really expanded, with quoted wildcards
+/// already gone. When the quotes do not close the line cannot be read this way, and then every
+/// word counts as it stands.
+fn expanded_targets(cmd: &str) -> Vec<String> {
+    let data_free = without_data(cmd);
+    let (commands, closed) = split_commands(&data_free, true);
+    let commands = if closed {
+        commands
+    } else {
+        cmd.split(|c: char| ";|&()\n".contains(c))
+            .map(|simple| simple.split_whitespace().map(str::to_string).collect())
+            .collect()
+    };
+    let mut out = Vec::new();
+    for words in &commands {
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        out.extend(write_targets(&words).into_iter().map(str::to_string));
+        for (i, w) in words.iter().enumerate() {
+            if let Some((_, to)) = w.rsplit_once('>') {
+                let to = if to.is_empty() {
+                    words.get(i + 1).copied()
+                } else {
+                    Some(to)
+                };
+                out.extend(to.map(str::to_string));
+            }
+        }
+    }
     out
 }
 
@@ -1178,9 +1323,11 @@ fn simple_commands(cmd: &str) -> Vec<Vec<String>> {
 fn opaque_writes(platform: paths::Platform, cmd: &str) -> Option<(String, &'static str)> {
     let commands = simple_commands(cmd);
     let scan = |text: &str| {
+        // Code that globs expands a quoted pattern itself.
+        let dot = text.contains("glob");
         text.split(|c: char| c.is_whitespace() || "'\"(),;=`".contains(c))
             .filter(|t| !t.is_empty())
-            .find_map(|t| guard_of(platform, t).map(|d| (t.to_string(), d)))
+            .find_map(|t| guard_with(platform, t, dot).map(|d| (t.to_string(), d)))
     };
     for words in &commands {
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
@@ -1194,7 +1341,11 @@ fn opaque_writes(platform: paths::Platform, cmd: &str) -> Option<(String, &'stat
                 .copied()
         };
         let found = match prog {
-            "sh" | "bash" | "zsh" | "dash" | "ksh" => after(&["-c"])
+            // `-c` alone or among other letters: `bash -lc '…'`.
+            p if SHELLS.contains(&p) => args
+                .iter()
+                .position(|a| a.starts_with('-') && !a.starts_with("--") && a.contains('c'))
+                .and_then(|i| args.get(i + 1))
                 .and_then(|script| bash_verdict_on(platform, script))
                 .map(|v| ("a shell script".to_string(), v.decision)),
             "eval" => bash_verdict_on(platform, &args.join(" "))
@@ -1211,7 +1362,13 @@ fn opaque_writes(platform: paths::Platform, cmd: &str) -> Option<(String, &'stat
             "xargs" => args
                 .iter()
                 .any(|a| WRITERS.contains(&a.rsplit('/').next().unwrap_or(a)))
-                .then(|| commands.iter().flatten().find_map(|w| scan(w)))
+                .then(|| {
+                    commands
+                        .iter()
+                        .flatten()
+                        .find_map(|w| scan(w))
+                        .or_else(|| listed_patterns(platform, cmd))
+                })
                 .flatten(),
             _ => None,
         };
@@ -1222,17 +1379,65 @@ fn opaque_writes(platform: paths::Platform, cmd: &str) -> Option<(String, &'stat
     None
 }
 
+/// A dot pattern among the paths a pipeline lists for `xargs`: one the shell expands
+/// (`ls -d .*`), or one `find` or git resolves (`find . -name '.[c]*'`).
+fn listed_patterns(platform: paths::Platform, cmd: &str) -> Option<(String, &'static str)> {
+    let judge = |w: &str| guard_with(platform, w, true).map(|d| (w.to_string(), d));
+    let expanded = split_commands(cmd, true).0;
+    if let Some(hit) = expanded.iter().flatten().find_map(|w| judge(w)) {
+        return Some(hit);
+    }
+    simple_commands(cmd)
+        .iter()
+        .filter(|w| {
+            let words: Vec<&str> = w.iter().map(String::as_str).collect();
+            program(&words).is_some_and(|(p, _)| matches!(p, "find" | "git"))
+        })
+        .flatten()
+        .filter(|w| w.contains(['*', '?', '[']))
+        .find_map(|w| judge(w))
+}
+
 /// The programs `write_targets` knows to write, for `xargs`.
 const WRITERS: [&str; 15] = [
     "rm", "rmdir", "unlink", "shred", "truncate", "mv", "tee", "sqlite3", "cp", "rsync", "install",
     "ln", "sed", "perl", "dd",
 ];
 
+/// How many words at `i` only stand before a command: a shell keyword (`then rm …`, `{ rm …`),
+/// or a program that runs the rest, with its own flags and values (`timeout 5 rm …`,
+/// `nice -n 10 rm …`). 0 when `i` is none of these.
+fn before_command(words: &[&str], i: usize) -> usize {
+    match words.get(i) {
+        Some(&("then" | "do" | "else" | "elif" | "if" | "while" | "until" | "{" | "!")) => 1,
+        Some(&("timeout" | "nice" | "ionice" | "stdbuf" | "setsid")) => {
+            let rest = &words[i + 1..];
+            1 + rest
+                .iter()
+                .enumerate()
+                .take_while(|(k, w)| {
+                    w.starts_with('-')
+                        || w.trim_end_matches(['s', 'm', 'h', 'd'])
+                            .parse::<f32>()
+                            .is_ok()
+                        || (*k > 0 && matches!(rest[k - 1], "-s" | "--signal"))
+                })
+                .count()
+        }
+        _ => 0,
+    }
+}
+
 /// The program of one simple command and its arguments, past leading assignments and
 /// wrappers (`sudo`, `env`, `nohup`, …).
 fn program<'w, 'a>(words: &'w [&'a str]) -> Option<(&'a str, &'w [&'a str])> {
     let mut i = 0;
     while let Some(w) = words.get(i) {
+        let wraps = before_command(words, i);
+        if wraps > 0 {
+            i += wraps;
+            continue;
+        }
         let wrapper = matches!(*w, "sudo" | "env" | "command" | "exec" | "nohup" | "time");
         let assignment = w.contains('=') && !w.starts_with('-');
         let wrapper_flag = i > 0 && w.starts_with('-') && words[i - 1] == "env";
@@ -1249,7 +1454,13 @@ fn program<'w, 'a>(words: &'w [&'a str]) -> Option<(&'a str, &'w [&'a str])> {
 fn drops_marker(words: &[String]) -> bool {
     const VAR: &str = "CLAUDECODE";
     let mut i = 0;
+    let plain: Vec<&str> = words.iter().map(String::as_str).collect();
     while let Some(w) = words.get(i).map(String::as_str) {
+        let wraps = before_command(&plain, i);
+        if wraps > 0 {
+            i += wraps;
+            continue;
+        }
         let next = words.get(i + 1).map(String::as_str);
         match w {
             "sudo" | "su" | "doas" | "runuser" | "pkexec" => return true,
@@ -1953,7 +2164,7 @@ fn pre_compact(ctx: &Ctx<'_>, out: &mut HookOutput) -> Result<()> {
 
 #[cfg(test)]
 mod bash_tests {
-    use super::bash_verdict;
+    use super::{bash_verdict, fold_dots, guard_of, names_signing_key, opaque_writes, paths};
 
     #[test]
     fn shell_writes_into_rings_0_1_and_the_audit_log_are_refused() {
@@ -2324,5 +2535,160 @@ mod bash_tests {
         ] {
             assert!(bash_verdict(cmd).is_none(), "{cmd}");
         }
+    }
+
+    /// The ways of writing into the store that went past the hook up to 0.13.3 (found
+    /// 2026-12-22 by running 25,300 generated commands against throwaway stores).
+    #[test]
+    fn a_write_behind_a_keyword_or_a_wrapper_is_seen() {
+        for cmd in [
+            "if true; then rm -rf .cyberbrain; fi",
+            "for i in 1; do rm -rf .cyberbrain; done",
+            "while true; do rm -rf .cyberbrain; break; done",
+            "{ rm -rf .cyberbrain; }",
+            "! rm -rf .cyberbrain",
+            "timeout 5 rm -rf .cyberbrain",
+            "timeout -s KILL 5s rm -rf .cyberbrain",
+            "nice rm -rf .cyberbrain",
+            "nice -n 10 ionice -c 3 rm -rf .cyberbrain",
+            "rm \\\n  -rf \\\n  .cyberbrain",
+            "echo `rm -rf .cyberbrain`",
+            "echo \"`rm -rf .cyberbrain`\"",
+            "bash -lc 'rm -rf .cyberbrain'",
+        ] {
+            assert_eq!(bash_verdict(cmd).map(|v| v.decision), Some("deny"), "{cmd}");
+        }
+        // The same wrappers around the marker the CLI tells an agent by.
+        for cmd in [
+            "timeout 5 env -u CLAUDECODE cyberbrain write --ring 0",
+            "if true; then unset CLAUDECODE; cyberbrain write --ring 0; fi",
+        ] {
+            assert_eq!(bash_verdict(cmd).map(|v| v.decision), Some("deny"), "{cmd}");
+        }
+    }
+
+    /// `.*` is a regular expression far more often than a glob. About 210 of 240 refusals in
+    /// 50,200 real commands were these.
+    #[test]
+    fn a_regular_expression_is_not_a_store_path() {
+        for cmd in [
+            "python3 - <<'EOF'\nre.search(r'<title>.*?</title>', s)\nEOF",
+            "cat > seite.py <<'EOF'\na = re.sub('>.*<', '', t)  # it's fine\nEOF",
+            "grep -oE '<b>.*</b>' seite.html",
+            "sed -E 's/<p>.{0,5}//' a.html",
+            "sed -i '179s/.*/neu/' src/x.js",
+            "sed -i \"5s/.*/import x/\" src/x.js",
+            "python3 -c \"import re; re.sub('.*?x','',t)\"",
+            "ls src | grep -v '.*test' | xargs rm",
+            "grep -rl \"<private>\" .cyberbrain/notes",
+            "timeout 5 grep -r x .cyberbrain/notes/r0",
+            "if true; then cat .cyberbrain/notes/r0/x.md; fi",
+        ] {
+            assert!(bash_verdict(cmd).is_none(), "{cmd}");
+        }
+    }
+
+    /// What must not get through because of the rule above: each of these removes or
+    /// overwrites the store, and the first prototype let most of them pass.
+    #[test]
+    fn a_dot_pattern_that_is_expanded_still_counts() {
+        for cmd in [
+            "rm -rf .*",
+            "rm -rf .[c]*",
+            "rm -rf .c*",
+            "rm -rf ./.c*",
+            "echo x > .c*/notes/r0/x.md",
+            "echo x >.c*/notes/r0/x.md",
+            "echo x > .[c]*/audit.db",
+            "echo x > '.cyberbrain'/notes/r*/x.md",
+            "echo \"$(rm -rf .[c]*)\"",
+            "echo \"$(echo $(true); rm -rf .[c]*)\"",
+            "echo \"$(cd \"$(pwd)\" && rm -rf .c*)\"",
+            "bash <<'EOF'\nrm -rf .*\nEOF",
+            "cat <<'EOF' | bash\nrm -rf .[c]*\nEOF",
+            "timeout 5 bash <<EOF\nrm -rf .c*\nEOF",
+            "cat <<EOF\n$(rm -rf .*)\nEOF",
+            "cat > /tmp/s.sh <<EOF\nrm -rf .*\nEOF\nbash /tmp/s.sh",
+            "python3 - <<'EOF'\nx='>.*'\nEOF\nrm -rf .*",
+            "echo hi # don't\nrm -rf .*",
+            "echo $((1<<2))\nrm -rf .*",
+            "cat <<<\"x\"\nrm -rf .*",
+            "sh -c 'rm -rf .[c]*'",
+            "git checkout -- '.[c]*'",
+            "git checkout -- '.c*'",
+            "find . -name '.[c]*' | xargs rm -rf",
+            "python3 -c \"import glob,shutil; [shutil.rmtree(x) for x in glob.glob('.[c]*')]\"",
+            "ls -d .[c]* | xargs rm -rf",
+            "ls .c*/proposals/* | xargs rm",
+            "sed -i 's/a/b/' .c*/notes/r1/engine.md",
+        ] {
+            assert_eq!(bash_verdict(cmd).map(|v| v.decision), Some("deny"), "{cmd}");
+        }
+    }
+
+    // The five gaps the mutation run of 2026-12-03 left in this file (register 47 to 51):
+    // each of these conditions could be removed with every test green.
+
+    #[test]
+    fn eval_and_the_inline_code_of_ruby_and_php_are_read() {
+        for cmd in [
+            "eval \"echo x > .cyberbrain/notes/r0/x.md\"",
+            "ruby -e \"File.write('.cyberbrain/audit.db', '')\"",
+            "php -r \"file_put_contents('.cyberbrain/audit.db', '');\"",
+        ] {
+            let v = bash_verdict(cmd).unwrap_or_else(|| panic!("{cmd}"));
+            assert_eq!(v.decision, "deny", "{cmd}");
+        }
+        assert_eq!(
+            opaque_writes(paths::Platform::Unix, "eval \"rm .cyberbrain/audit.db\"")
+                .map(|(what, _)| what)
+                .as_deref(),
+            Some("an eval")
+        );
+    }
+
+    #[test]
+    fn the_key_is_known_by_its_name_anywhere_and_by_its_folder() {
+        let unix = paths::Platform::Unix;
+        assert!(names_signing_key(unix, "/tmp/audit.ed25519", false));
+        assert!(names_signing_key(unix, ".cyberbrain/keys/anders", false));
+        assert!(names_signing_key(
+            unix,
+            "a/../.cyberbrain/keys/audit.ed25519",
+            false
+        ));
+        assert!(!names_signing_key(unix, "/tmp/audit.pub", false));
+    }
+
+    #[test]
+    fn leading_parent_steps_are_kept() {
+        assert_eq!(
+            fold_dots("../../.cyberbrain/keys"),
+            "../../.cyberbrain/keys"
+        );
+        assert_eq!(fold_dots("a/../../b"), "../b");
+    }
+
+    #[test]
+    fn a_refusal_outranks_a_question_in_either_order() {
+        for cmd in [
+            "rm .cyberbrain/cyberbrain.toml .cyberbrain/audit.db",
+            "rm .cyberbrain/audit.db .cyberbrain/cyberbrain.toml",
+        ] {
+            assert_eq!(bash_verdict(cmd).map(|v| v.decision), Some("deny"), "{cmd}");
+        }
+        assert_eq!(
+            bash_verdict("rm .cyberbrain/cyberbrain.toml").map(|v| v.decision),
+            Some("ask")
+        );
+    }
+
+    #[test]
+    fn a_short_pattern_counts_only_with_a_directory() {
+        let unix = paths::Platform::Unix;
+        assert_eq!(guard_of(unix, "a*"), None);
+        assert_eq!(guard_of(unix, "n*"), None);
+        assert_eq!(guard_of(unix, ".cyberbrain/a*"), Some("deny"));
+        assert_eq!(guard_of(unix, "notes/r*"), Some("deny"));
     }
 }
