@@ -193,6 +193,7 @@ readable without this tool. The index is derived and can be deleted at any time;
 `cyberbrain scan` rebuilds it. Retrieval is lexical and semantic at once, SQLite FTS5 for
 the words and a flat cosine scan over local embeddings for the meaning, fused into one
 ranking. `recall --stand <date>` searches the store as it stood on that day.
+Snapshots kept before a compaction are left out unless you pass `--snapshots`.
 
 The whole map, from the four ways in to the hub, with one diagram per part:
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).

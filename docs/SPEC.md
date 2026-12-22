@@ -425,7 +425,10 @@ tool whose best mode is opt-in will be used in its worst mode.
 
 1. Lexical candidates from FTS5 (BM25), top `k_lex` (default 50).
 2. Semantic candidates by cosine over stored vectors, top `k_sem` (default 50).
-3. Fuse with Reciprocal Rank Fusion, `score = Σ 1/(60 + rank_i)`.
+3. Fuse with Reciprocal Rank Fusion, `score = Σ w_i/(60 + rank_i)`. `w` is 1 for both lists,
+   and 2 for the semantic one when the query is a sentence: when at least three words in ten
+   are filler ("wie", "was", "the"). Agents search with lists of keywords, people ask.
+   Snapshots kept before a compaction are not candidates unless `--snapshots` is given.
 4. Apply ring weighting: multiply by `w[ring]`, default `[1.15, 1.10, 1.00, 0.92, 0.80]`.
    Ranks are **1-based**. The weights sit close to 1 on purpose: fused RRF scores occupy a
    narrow band around `1/61`, so a factor of 2 would not nudge the order, it would sort by
@@ -433,7 +436,7 @@ tool whose best mode is opt-in will be used in its worst mode.
    decide what the query was about. The resident rings get the smallest boost of all,
    because they are injected into every session anyway and weighting them here counts them
    twice.
-5. Return top `n` (default 8) with citation, ring, note name, and the block text.
+5. Return top `n` (default 7; a configured `n = 8`, which `init` wrote up to 0.13.3, reads as 7) with citation, ring, note name, and the block text.
 6. Collapse textual duplicates (whitespace and case normalised, blocks of 80 characters or
    more): a group keeps the place and score of its best-ranked copy and shows the copy from
    the lowest ring, then the most recently updated note. Anything without a twin keeps its
@@ -479,7 +482,7 @@ check is skipped and its absence is stated in the output.
 ```
 cyberbrain init [--store PATH]        create a store, write config, print next steps
 cyberbrain scan [--full]              (re)build the index from the notes tree
-cyberbrain recall <query> [-n N] [--ring R] [--stand DATE] [--json]
+cyberbrain recall <query> [-n N] [--ring R] [--stand DATE] [--snapshots] [--json]
 cyberbrain recall --id <citation>     expand a citation to its full note
 cyberbrain find <symbol>              exact line ranges from the code index
 cyberbrain write --ring R --kind K --name N [--stdin] [--valid-from D] [--invalid-at D]

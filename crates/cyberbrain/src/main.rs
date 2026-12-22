@@ -812,6 +812,7 @@ fn run(cli: Cli, out: Out) -> Result<i32> {
             ring,
             bereich,
             stand,
+            snapshots,
         } => {
             if let Some(id) = id {
                 let r = app.recall_id(&id)?;
@@ -826,6 +827,7 @@ fn run(cli: Cli, out: Out) -> Result<i32> {
                     ring,
                     bereich,
                     at: stand,
+                    snapshots,
                 };
                 // The resident daemon answers in milliseconds what takes this process over a
                 // second to load for (`daemon.rs`); anything short of a clean answer lands here.

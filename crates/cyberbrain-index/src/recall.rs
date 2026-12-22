@@ -44,6 +44,13 @@ pub struct RecallOptions {
     /// not filtered by when they were written, since a note from September may well say
     /// what held in August.
     pub at: Option<jiff::Timestamp>,
+    /// Leave out the notes whose name starts with this. The program passes the compaction
+    /// snapshots' prefix: a conversation as it stood shares words with everything it was
+    /// about and pushes the note that has the answer down.
+    pub without_names: Option<String>,
+    /// Weigh the two halves by how the query is written, see [`semantic_weight`]. Off, both
+    /// count the same, as before.
+    pub weigh_questions: bool,
 }
 
 impl Default for RecallOptions {
@@ -58,6 +65,8 @@ impl Default for RecallOptions {
             min_cosine: 0.0,
             skip_resident: false,
             at: None,
+            without_names: None,
+            weigh_questions: false,
         }
     }
 }
@@ -175,6 +184,170 @@ pub fn fts_query(query: &str) -> Option<String> {
     }
 }
 
+/// Words that carry a sentence and not its subject, German and English, sorted.
+const FILLER: [&str; 136] = [
+    "a",
+    "aber",
+    "als",
+    "am",
+    "an",
+    "and",
+    "are",
+    "auch",
+    "auf",
+    "aus",
+    "bei",
+    "beim",
+    "can",
+    "da",
+    "dabei",
+    "darf",
+    "das",
+    "dass",
+    "dem",
+    "den",
+    "der",
+    "des",
+    "did",
+    "die",
+    "do",
+    "does",
+    "duerfen",
+    "dürfen",
+    "eigentlich",
+    "ein",
+    "eine",
+    "einem",
+    "einen",
+    "einer",
+    "eines",
+    "er",
+    "es",
+    "etwas",
+    "for",
+    "fuer",
+    "für",
+    "gar",
+    "haben",
+    "hat",
+    "hatte",
+    "hatten",
+    "how",
+    "i",
+    "ich",
+    "ihr",
+    "ihre",
+    "im",
+    "in",
+    "is",
+    "ist",
+    "it",
+    "jemand",
+    "kann",
+    "kein",
+    "keine",
+    "koennen",
+    "können",
+    "man",
+    "mehr",
+    "mit",
+    "muessen",
+    "müssen",
+    "nach",
+    "nicht",
+    "noch",
+    "not",
+    "nur",
+    "ob",
+    "oder",
+    "of",
+    "on",
+    "or",
+    "schon",
+    "sehr",
+    "sein",
+    "seine",
+    "should",
+    "sich",
+    "sie",
+    "sind",
+    "so",
+    "soll",
+    "sollen",
+    "statt",
+    "the",
+    "to",
+    "ueber",
+    "und",
+    "uns",
+    "unser",
+    "unsere",
+    "unserem",
+    "unseren",
+    "unserer",
+    "unter",
+    "vom",
+    "von",
+    "vor",
+    "wann",
+    "war",
+    "waren",
+    "warum",
+    "was",
+    "we",
+    "weil",
+    "welche",
+    "welchem",
+    "welcher",
+    "welches",
+    "wenn",
+    "wer",
+    "werden",
+    "what",
+    "when",
+    "where",
+    "which",
+    "who",
+    "why",
+    "wie",
+    "wir",
+    "wird",
+    "wirklich",
+    "with",
+    "wo",
+    "wohin",
+    "wurde",
+    "wurden",
+    "zu",
+    "zum",
+    "zur",
+    "über",
+];
+
+/// How much a semantic rank counts against a lexical one: 2 for a question in a sentence, 1
+/// for a list of keywords.
+///
+/// Half the words of a sentence are "wie", "was", "the", and BM25 looks for those as well.
+/// Asked in whole sentences, the meaning alone had the right note in the first three where
+/// the fusion missed it for 13 of 32 questions, the words alone for one. For keyword lists,
+/// which is how agents search, more meaning made it worse, so the two are told apart: a query
+/// of which three words in ten are filler is a sentence.
+pub fn semantic_weight(query: &str) -> f32 {
+    let (mut words, mut filler) = (0usize, 0usize);
+    for w in query
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty())
+    {
+        words += 1;
+        filler += usize::from(FILLER.binary_search(&w.to_lowercase().as_str()).is_ok());
+    }
+    if filler > 0 && filler * 10 >= words * 3 {
+        2.0
+    } else {
+        1.0
+    }
+}
+
 impl Index {
     /// Hybrid recall. `embedder` supplies the query vector; `None` means lexical only,
     /// which is recorded in `caveats` rather than silently accepted.
@@ -246,6 +419,21 @@ impl Index {
             (Some(a), Some(v)) => Some(a.intersection(&v.citations).cloned().collect()),
         };
 
+        let without: Option<std::collections::HashSet<String>> = match &opts.without_names {
+            None => None,
+            Some(prefix) => {
+                let mut stmt = self
+                    .conn
+                    .prepare_cached(
+                        "SELECT b.citation FROM blocks b JOIN notes n ON n.id = b.note_id \
+                         WHERE substr(n.name, 1, length(?1)) = ?1",
+                    )
+                    .ix()?;
+                let rows = stmt.query_map([prefix], |r| r.get::<_, String>(0)).ix()?;
+                Some(rows.collect::<rusqlite::Result<_>>().ix()?)
+            }
+        };
+
         // 1. Lexical.
         let lexical: Vec<String> = match fts_query(query) {
             None => {
@@ -253,14 +441,7 @@ impl Index {
                     .push("lexical search skipped: the query contains no searchable terms".into());
                 Vec::new()
             }
-            Some(q) => self.lexical(
-                &q,
-                opts.k_lex,
-                opts.ring,
-                opts.bereich.as_deref(),
-                opts.scope.as_deref(),
-                seen.as_ref().map(|v| &v.citations),
-            )?,
+            Some(q) => self.lexical(&q, opts, seen.as_ref().map(|v| &v.citations))?,
         };
 
         // 2. Semantic, behind the profile guard.
@@ -279,6 +460,7 @@ impl Index {
                 Within {
                     allowed: allowed.as_ref(),
                     visible: seen.as_ref().map(|v| &v.citations),
+                    without: without.as_ref(),
                 },
                 opts.min_cosine,
             ) {
@@ -297,9 +479,14 @@ impl Index {
 
         // 3. Reciprocal rank fusion, 1-based ranks.
         let mut fused: HashMap<&str, f32> = HashMap::new();
-        for list in [&lexical, &semantic] {
+        let weight = if opts.weigh_questions {
+            semantic_weight(query)
+        } else {
+            1.0
+        };
+        for (list, weight) in [(&lexical, 1.0), (&semantic, weight)] {
             for (rank, cit) in list.iter().enumerate() {
-                *fused.entry(cit.as_str()).or_insert(0.0) += 1.0 / (RRF_K + (rank as f32 + 1.0));
+                *fused.entry(cit.as_str()).or_insert(0.0) += weight / (RRF_K + (rank as f32 + 1.0));
             }
         }
 
@@ -742,12 +929,11 @@ impl Index {
     fn lexical(
         &self,
         fts: &str,
-        k: usize,
-        ring: Option<Ring>,
-        bereich: Option<&str>,
-        scope: Option<&[String]>,
+        opts: &RecallOptions,
         visible: Option<&std::collections::HashSet<String>>,
     ) -> Result<Vec<String>> {
+        let (k, ring) = (opts.k_lex, opts.ring);
+        let (bereich, scope) = (opts.bereich.as_deref(), opts.scope.as_deref());
         if k == 0 {
             return Ok(Vec::new());
         }
@@ -774,6 +960,11 @@ impl Index {
             sql.push_str(" AND f.ring = ?");
             sql.push_str(&(args.len() + 1).to_string());
             args.push(Box::new(r.as_u8() as i64));
+        }
+        if let Some(prefix) = opts.without_names.as_deref() {
+            let at = args.len() + 1;
+            sql.push_str(&format!(" AND substr(f.name, 1, length(?{at})) <> ?{at}"));
+            args.push(Box::new(prefix.to_string()));
         }
         bereich_clause(&mut sql, &mut args, bereich, scope);
         sql.push_str(" ORDER BY rank, f.citation");
@@ -814,7 +1005,11 @@ impl Index {
         within: Within<'_>,
         min_cosine: f32,
     ) -> std::result::Result<(Vec<String>, Option<String>), SemanticSkipped> {
-        let Within { allowed, visible } = within;
+        let Within {
+            allowed,
+            visible,
+            without,
+        } = within;
         let fatal = |e: Error| SemanticSkipped(format!("semantic search failed: {e}"));
         if let Err(e) = self.check_embedder(embedder) {
             return Err(SemanticSkipped(format!("semantic search disabled: {e}")));
@@ -880,7 +1075,7 @@ impl Index {
                 "semantic search skipped: the query embedded to a zero vector".into(),
             ));
         }
-        let top = cache.top_k(&qv, k, ring, allowed, min_cosine);
+        let top = cache.top_k(&qv, k, ring, allowed, without, min_cosine);
         Ok((
             top.into_iter()
                 .map(|(_, i)| cache.citations[i].clone())
@@ -1015,6 +1210,8 @@ fn collapse_duplicates(cands: Vec<Candidate>) -> Vec<Hit> {
 struct Within<'a> {
     allowed: Option<&'a std::collections::HashSet<String>>,
     visible: Option<&'a std::collections::HashSet<String>>,
+    /// Left out by [`RecallOptions::without_names`].
+    without: Option<&'a std::collections::HashSet<String>>,
 }
 
 /// What a [`Visibility`] admits, resolved once per recall.

@@ -128,6 +128,8 @@ pub struct RecallParams {
     pub ring: Option<u8>,
     /// Judge validity as of this day (`YYYY-MM-DD`) or moment (RFC 3339): `recall --stand`.
     pub stand: Option<String>,
+    /// Search the compaction snapshots too: `recall --snapshots`.
+    pub snapshots: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]

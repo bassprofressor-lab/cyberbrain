@@ -37,6 +37,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 - **The hub's page says what the hub does.** "What a note says never leaves the machine" stood
   beside the grants that share note texts. It now says when a text comes to the hub. A seat is
   a machine, as the licence counts it, not a device.
+- **`recall` finds more when it is asked a question.** A question in a sentence now weighs
+  meaning twice against words, since half its words are "how", "what", "the"; a list of
+  keywords is ranked as before. Snapshots kept before a compaction are left out, `recall
+  --snapshots` (MCP: `snapshots`) brings them back, and an answer has seven hits instead of
+  eight, so it is no longer than before. A configured `n = 8` is what every `init` wrote and
+  reads as seven; any other number stands. On 59 questions over a real store of 4,900 notes
+  the note with the answer was first for 22 instead of 17, in the first three for 37 instead
+  of 27, and present for 44 instead of 41, with 96 % of the text. On 32 fresh questions
+  nobody tuned anything with: first for 19 both times, in the first three for 25 instead of
+  23, present for 27 instead of 26, with 90 % of the text.
 - **The shell guard reads commands the way the shell does.** It stopped regular expressions
   that hold `.*` and read them as the store's path: about 210 of its 241 refusals over 50,242
   commands real sessions ran. It now refuses 33 of them. In return it sees what went past it

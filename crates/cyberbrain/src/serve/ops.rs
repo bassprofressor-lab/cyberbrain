@@ -70,10 +70,11 @@ pub async fn recall(
         ring,
         bereich: None,
         at: stand,
+        snapshots: p.snapshots.unwrap_or(false),
     };
     let result = st.app.recall(&q, &req).await?;
     let retrieval = &st.app.config().retrieval;
-    let n = p.n.unwrap_or(retrieval.n);
+    let n = p.n.unwrap_or(retrieval.hits());
     let mode = mode_of(&result.caveats);
     let mut caveats = result.caveats;
     let app = st.app.clone();

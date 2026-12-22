@@ -2618,3 +2618,71 @@ fn rule_terms_match_name_and_prefix() {
     assert_eq!(hits.len(), 1, "{hits:?}");
     assert_eq!(crate::prompt_terms("Über über ÜBER Ab"), vec!["uber"]);
 }
+
+// ----- questions and keyword lists, snapshots (2026-12-22) ------------------------------
+
+/// The list is looked up with a binary search, so an unsorted entry would never be found.
+#[test]
+fn a_question_is_told_from_a_list_of_keywords() {
+    use crate::recall::semantic_weight;
+    for q in [
+        "Wie komme ich auf die alte Fassung zurück?",
+        "Warum bricht der Bau ab?",
+        "what does the guard do when the store is gone",
+        "Dürfen wir das?",
+        "Kann man das nicht so lassen?",
+    ] {
+        assert_eq!(semantic_weight(q), 2.0, "{q}");
+    }
+    for q in [
+        "agentguard migration 079 schluessel",
+        "nginx CVE-2026-123007",
+        "store path in config",
+        "postgres",
+        "",
+        "???",
+    ] {
+        assert_eq!(semantic_weight(q), 1.0, "{q}");
+    }
+}
+
+#[test]
+fn notes_left_out_by_name_take_no_place_from_the_others() {
+    let e = HashEmbedder::new("test", 64);
+    let mut notes = vec![note(
+        "deploy-rule",
+        Ring::Knowledge,
+        "The deploy waits for the backup.",
+        &[],
+    )];
+    for i in 0..6 {
+        notes.push(note(
+            &format!("compact-snapshot-abc-{i}"),
+            Ring::Session,
+            "deploy backup deploy backup deploy backup waits",
+            &[],
+        ));
+    }
+    let ix = index_of(&e, &notes);
+    // One candidate per half: if the filter ran after the limit, the answer would be empty.
+    let narrow = RecallOptions {
+        n: 3,
+        k_lex: 1,
+        k_sem: 1,
+        ..RecallOptions::default()
+    };
+    let with = ix.recall("deploy backup", Some(&e), &narrow).unwrap();
+    assert!(
+        with.hits
+            .iter()
+            .any(|h| h.note_name.starts_with("compact-snapshot-")),
+        "the default leaves nothing out"
+    );
+    let without = RecallOptions {
+        without_names: Some("compact-snapshot-".into()),
+        ..narrow
+    };
+    let r = ix.recall("deploy backup", Some(&e), &without).unwrap();
+    let names: Vec<&str> = r.hits.iter().map(|h| h.note_name.as_str()).collect();
+    assert_eq!(names, ["deploy-rule"]);
+}

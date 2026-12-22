@@ -66,7 +66,7 @@ pub enum Command {
         #[arg(long, value_name = "CITATION", conflicts_with = "query")]
         id: Option<String>,
         /// How many hits to return.
-        #[arg(long, short, default_value_t = 8)]
+        #[arg(long, short, default_value_t = 7)]
         n: usize,
         /// Restrict to exactly this ring.
         #[arg(long, value_parser = clap::value_parser!(u8).range(0..=4))]
@@ -78,6 +78,9 @@ pub enum Command {
         /// what had expired by then, or was not yet in force, is ranked down and marked.
         #[arg(long, value_name = "DATE", value_parser = moment)]
         stand: Option<jiff::Timestamp>,
+        /// Search the snapshots kept before compactions too.
+        #[arg(long)]
+        snapshots: bool,
     },
 
     /// Exact line ranges for a symbol, so the agent reads a slice and not a file.

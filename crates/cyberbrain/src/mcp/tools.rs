@@ -119,6 +119,7 @@ pub fn catalogue() -> Vec<Tool> {
                     "ring": ring_schema("recall"),
                     "bereich": schema_prop("recall", "bereich", json!({ "type": "string" })),
                     "stand": schema_prop("recall", "stand", json!({ "type": "string" })),
+                    "snapshots": schema_prop("recall", "snapshots", json!({ "type": "boolean" })),
                 },
                 "required": ["query"],
                 "additionalProperties": false,
@@ -495,7 +496,11 @@ pub async fn call(app: &App, name: &str, raw_args: &Value) -> Result<Value, RpcE
 }
 
 async fn recall(app: &App, raw: &Value) -> Result<Value, RpcError> {
-    let a = Args::new("recall", raw, &["query", "n", "ring", "bereich", "stand"])?;
+    let a = Args::new(
+        "recall",
+        raw,
+        &["query", "n", "ring", "bereich", "stand", "snapshots"],
+    )?;
     let query = a.string_required("query")?;
     let req = RecallRequest {
         n: a.uint("n", 1)?
@@ -503,6 +508,7 @@ async fn recall(app: &App, raw: &Value) -> Result<Value, RpcError> {
         ring: a.ring("ring")?,
         bereich: a.string("bereich")?,
         at: a.moment("stand")?,
+        snapshots: a.boolean("snapshots")?.unwrap_or(false),
     };
     Ok(match app.recall(&query, &req).await {
         // Caveats travel twice on purpose: verbatim in `structuredContent.caveats`, and as

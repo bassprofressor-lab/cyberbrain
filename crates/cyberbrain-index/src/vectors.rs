@@ -144,6 +144,7 @@ impl VectorCache {
         k: usize,
         ring: Option<Ring>,
         allowed: Option<&std::collections::HashSet<String>>,
+        without: Option<&std::collections::HashSet<String>>,
         min_cosine: f32,
     ) -> Vec<(f32, usize)> {
         if k == 0 || self.len() == 0 || query.len() != self.dim {
@@ -161,6 +162,9 @@ impl VectorCache {
             if let Some(a) = allowed
                 && !a.contains(&self.citations[i])
             {
+                continue;
+            }
+            if without.is_some_and(|w| w.contains(&self.citations[i])) {
                 continue;
             }
             let s = dot(query, row);

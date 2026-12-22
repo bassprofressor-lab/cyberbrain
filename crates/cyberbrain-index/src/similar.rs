@@ -76,7 +76,7 @@ impl Index {
         // candidates and are dropped by note id below, so ask for a few more than `k`.
         let mut best_block: HashMap<usize, f32> = HashMap::new();
         for v in &own {
-            for (s, i) in cache.top_k(v, k * 8 + own.len(), Some(ring), None, min_cosine) {
+            for (s, i) in cache.top_k(v, k * 8 + own.len(), Some(ring), None, None, min_cosine) {
                 let e = best_block.entry(i).or_insert(s);
                 if s > *e {
                     *e = s;

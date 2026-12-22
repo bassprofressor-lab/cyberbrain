@@ -45,7 +45,7 @@ pub const SOCKET: &str = "daemon.sock";
 /// accepts every version from [`OLDEST_PROTOCOL`] on: a request of an older version is
 /// one without the newer fields, and means exactly what it meant there. That lets a CLI or
 /// hook still on 0.6.x be answered by a 0.7 daemon while the binaries are swapped.
-const PROTOCOL: u32 = 4;
+const PROTOCOL: u32 = 5;
 /// The oldest request version a daemon still carries out.
 #[cfg_attr(not(unix), allow(dead_code))]
 const OLDEST_PROTOCOL: u32 = 3;
@@ -74,6 +74,9 @@ enum Op {
         /// `--stand`: judge validity as of this moment. Protocol 4; absent is now.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<jiff::Timestamp>,
+        /// `--snapshots`. Protocol 5; absent leaves them out.
+        #[serde(default)]
+        snapshots: bool,
     },
     Write(WriteArgs),
     Scan {
@@ -253,6 +256,7 @@ pub fn recall(
         ring: req.ring.map(|r| r.as_u8()),
         bereich: req.bereich.clone(),
         at: req.at,
+        snapshots: req.snapshots,
     };
     match send(root, actor, op, json)? {
         Sent::Answered(Response {
@@ -801,6 +805,7 @@ mod server {
                 ring,
                 bereich,
                 at,
+                snapshots,
             } => {
                 let ring = ring.map(cyberbrain_core::Ring::try_from).transpose()?;
                 let rr = RecallRequest {
@@ -808,6 +813,7 @@ mod server {
                     ring,
                     bereich,
                     at,
+                    snapshots,
                 };
                 let rt = tokio::runtime::Builder::new_current_thread()
                     .enable_all()

@@ -201,7 +201,7 @@ lesbar auch ohne dieses Werkzeug. Der Index ist abgeleitet und darf jederzeit ge
 `cyberbrain scan` baut ihn neu. Gesucht wird lexikalisch und semantisch zugleich, SQLite FTS5
 für die Wörter und ein flacher Kosinus-Durchlauf über lokale Einbettungen für die Bedeutung,
 zu einer Rangfolge verschmolzen. `recall --stand <datum>` sucht im Store, wie er an diesem
-Tag aussah.
+Tag aussah. Schnappschüsse von vor einer Komprimierung bleiben draußen, außer mit `--snapshots`.
 
 Die ganze Karte, von den vier Wegen hinein bis zur Zentraleinheit, mit einem Diagramm je Teil:
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (englisch).

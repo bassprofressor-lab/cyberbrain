@@ -340,6 +340,8 @@ pub struct RecallRequest {
     pub bereich: Option<String>,
     /// Judge validity as of this moment instead of now (`recall --stand`).
     pub at: Option<jiff::Timestamp>,
+    /// Search the compaction snapshots too (`recall --snapshots`).
+    pub snapshots: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -2547,7 +2549,7 @@ impl App {
             // Bounded (2026-09-29): `-n 18446744073709551615` and MCP `n: 1e12` reached a
             // `Vec::with_capacity` and aborted the process with a capacity overflow. serve
             // already capped at 100; a thousand hits is more than any reader reads.
-            n: req.n.unwrap_or(r.n).clamp(1, 1000),
+            n: req.n.unwrap_or(r.hits()).clamp(1, 1000),
             k_lex: r.k_lex,
             k_sem: r.k_sem,
             ring: req.ring,
@@ -2561,6 +2563,8 @@ impl App {
             // searches them.
             skip_resident: matches!(self.actor, Actor::Agent(_)),
             at: req.at,
+            without_names: (!req.snapshots).then(|| format!("{}-", crate::hook::snapshot::TAG)),
+            weigh_questions: true,
         };
         let embedder_state = self.embedder();
         let mut result = {
@@ -7809,6 +7813,48 @@ mod duplicate_tests {
     /// The same store, as an agent whose session start injected rings 0 and 1.
     fn agent(op: &App) -> App {
         App::open(Some(op.root()), Actor::Agent("claude-code:test".into())).unwrap()
+    }
+
+    /// A snapshot is the conversation about a thing and shares its words; in the store this
+    /// was measured on, two hits of eight were snapshots and the note with the answer came
+    /// after them.
+    #[test]
+    fn compaction_snapshots_are_searched_only_when_asked_for() {
+        let (_d, app) = store();
+        write(
+            &app,
+            Ring::Knowledge,
+            "auslieferung",
+            "Die Auslieferung wartet auf die Sicherung.",
+        );
+        for i in 1..4 {
+            write(
+                &app,
+                Ring::Session,
+                &format!("{}-abc-{i}", crate::hook::snapshot::TAG),
+                "Auslieferung Sicherung Auslieferung Sicherung wartet",
+            );
+        }
+        let names = |app: &App, snapshots: bool| -> Vec<String> {
+            let req = RecallRequest {
+                snapshots,
+                ..RecallRequest::default()
+            };
+            tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap()
+                .block_on(app.recall("Auslieferung Sicherung", &req))
+                .unwrap()
+                .hits
+                .into_iter()
+                .map(|h| h.note_name)
+                .collect()
+        };
+        assert_eq!(names(&app, false), ["auslieferung"]);
+        assert_eq!(names(&app, true).len(), 4);
+        // Reading one by its citation is not a search and stays as it was.
+        let all = recall(&app, "Auslieferung", Some(Ring::Session));
+        assert!(all.hits.is_empty(), "a ring does not bring them back");
     }
 
     /// Rings 0 and 1 are injected whole at every session start (hook/events.rs), and the

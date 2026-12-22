@@ -384,7 +384,7 @@ async fn recall_hits_carry_citations_block_index_mode_and_params() {
     assert_eq!(hits[0]["sources"], json!(["lexical"]));
     assert_eq!(r["mode"], "lexical");
     assert_eq!(r["params"]["q"], "redis maxmemory");
-    assert_eq!(r["params"]["n"], 8);
+    assert_eq!(r["params"]["n"], 7);
     assert_eq!(r["params"]["ring"], Value::Null);
     assert_eq!(r["params"]["k_lex"], 50);
     assert!(r["elapsed_ms"].is_number());

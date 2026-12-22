@@ -675,12 +675,24 @@ impl Default for PromptRulesConfig {
     }
 }
 
+impl RetrievalConfig {
+    /// How many hits an answer has when nobody asks for a number.
+    ///
+    /// `n = 8` reads as 7. Every `init` up to 0.13.3 wrote that line, so it says which version
+    /// made the store and nothing about a choice. Since compaction snapshots are left out,
+    /// eight hits are 9 % more text than eight were before, in every search of every session;
+    /// seven are 4 % less. Any other number is taken as it stands.
+    pub fn hits(&self) -> usize {
+        if self.n == 8 { 7 } else { self.n }
+    }
+}
+
 impl Default for RetrievalConfig {
     fn default() -> Self {
         Self {
             k_lex: 50,
             k_sem: 50,
-            n: 8,
+            n: 7,
             rrf_k: 60,
             ring_weights: [
                 Ring::Invariant.weight(),
@@ -814,7 +826,7 @@ min_terms = 2
 # fusion, weighted by ring, top n returned.
 k_lex = 50
 k_sem = 50
-n = 8
+n = 7
 rrf_k = 60
 # Multiplier per ring 0..4 after fusion. Lower rings are more trusted.
 ring_weights = [1.15, 1.10, 1.00, 0.92, 0.80]
@@ -1524,6 +1536,20 @@ fingerprint = "5c0b4f7d3e2a1908f6e5d4c3b2a1908f7e6d5c4b3a291807f6e5d4c3b2a19080"
         assert_eq!(cfg, Config::default());
     }
 
+    /// Every store made before 2026-12-22 carries `n = 8`, written by `init`.
+    #[test]
+    fn the_old_written_default_reads_as_the_new_one_and_any_other_number_stands() {
+        let hits = |n: usize| {
+            let c = RetrievalConfig {
+                n,
+                ..RetrievalConfig::default()
+            };
+            c.hits()
+        };
+        assert_eq!(RetrievalConfig::default().hits(), 7);
+        assert_eq!([hits(8), hits(7), hits(9), hits(3)], [7, 7, 9, 3]);
+    }
+
     #[test]
     fn defaults_are_what_the_spec_says() {
         let c = Config::default();
@@ -1531,7 +1557,7 @@ fingerprint = "5c0b4f7d3e2a1908f6e5d4c3b2a1908f7e6d5c4b3a291807f6e5d4c3b2a19080"
         assert_eq!(c.rings.resident_cap_tokens, 8192);
         assert_eq!(
             (c.retrieval.k_lex, c.retrieval.k_sem, c.retrieval.n),
-            (50, 50, 8)
+            (50, 50, 7)
         );
         assert_eq!(c.retrieval.rrf_k, 60);
         assert_eq!(c.retrieval.ring_weights, [1.15, 1.10, 1.00, 0.92, 0.80]);
