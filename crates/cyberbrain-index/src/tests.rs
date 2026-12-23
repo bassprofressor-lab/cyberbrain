@@ -2686,3 +2686,30 @@ fn notes_left_out_by_name_take_no_place_from_the_others() {
     let names: Vec<&str> = r.hits.iter().map(|h| h.note_name.as_str()).collect();
     assert_eq!(names, ["deploy-rule"]);
 }
+
+/// The words index holds a note's name with its first block only. 0.14.0 compared that column
+/// and lost every other block of every note from the lexical half.
+#[test]
+fn leaving_notes_out_by_name_keeps_the_later_blocks_of_the_others() {
+    let e = HashEmbedder::new("test", 64);
+    let long = "# Lease\n\n## Parties\nHuber and the landlord.\n\n## Damage\nThe cellar was flooded in May.";
+    let ix = index_of(
+        &e,
+        &[
+            note("lease-file", Ring::Knowledge, long, &[]),
+            note("compact-snapshot-abc-1", Ring::Session, long, &[]),
+        ],
+    );
+    let opts = RecallOptions {
+        without_names: Some("compact-snapshot-".into()),
+        ..RecallOptions::default()
+    };
+    // Without an embedder: the words alone have to find it.
+    let r = ix.recall("flooded cellar", None, &opts).unwrap();
+    let hits: Vec<(&str, bool)> = r
+        .hits
+        .iter()
+        .map(|h| (h.note_name.as_str(), h.text.contains("flooded")))
+        .collect();
+    assert_eq!(hits, [("lease-file", true)]);
+}

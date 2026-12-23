@@ -963,7 +963,12 @@ impl Index {
         }
         if let Some(prefix) = opts.without_names.as_deref() {
             let at = args.len() + 1;
-            sql.push_str(&format!(" AND substr(f.name, 1, length(?{at})) <> ?{at}"));
+            // Through the notes table, not `f.name`: the words index has the name with a note's
+            // first block only, and NULL with the others, which `<>` drops.
+            sql.push_str(&format!(
+                " AND f.rowid NOT IN (SELECT xb.id FROM blocks xb JOIN notes xn ON xn.id = xb.note_id \
+                 WHERE substr(xn.name, 1, length(?{at})) = ?{at})"
+            ));
             args.push(Box::new(prefix.to_string()));
         }
         bereich_clause(&mut sql, &mut args, bereich, scope);

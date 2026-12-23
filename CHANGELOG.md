@@ -12,6 +12,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## [Unreleased]
 
+### Fixed
+
+- **The words half of `recall` reads whole notes again.** 0.14.0 leaves compaction snapshots
+  out by their name, and compared a column that the words index fills for a note's first
+  section only. Every later section of every note fell out with them, and could be found by
+  meaning alone; in a store without an embedding model, not at all. On 50 questions over 1,440
+  court decisions the right one is first for 41 (0.13.3: 39, 0.14.0: 39) and in the first five
+  for 45 (46, 44). Over short notes little changes: on the 91 questions named under 0.14.0,
+  first for 36 instead of 41 and in the first three for 62 instead of 61. The index is not
+  rebuilt; the new program is enough.
+
 ## [0.14.0] - 2026-12-23
 
 ### Added
