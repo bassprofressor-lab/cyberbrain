@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-23
+
 ### Fixed
 
 - **The words half of `recall` reads whole notes again.** 0.14.0 leaves compaction snapshots
