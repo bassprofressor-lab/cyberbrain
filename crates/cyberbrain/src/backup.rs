@@ -271,7 +271,10 @@ pub fn backup(app: &App, to: &Path, with_key: bool) -> Result<BackupReport> {
         }
         conn.execute_batch("COMMIT;").map_err(sql)?;
     }
-    std::fs::File::open(&part)
+    // Opened for writing: Windows refuses to flush a handle that can only read.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&part)
         .and_then(|f| f.sync_all())
         .map_err(io(&part))?;
 
