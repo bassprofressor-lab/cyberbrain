@@ -78,6 +78,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
   a store, it lets 3,890 through instead of 6,097. Five of those it stopped before: a pattern
   like `.[c]*` inside Python code fed through a here-document. `chmod`, `touch`,
   `while read f` and loop variables still go past it. It is a brake, not a lock.
+- A note can be written into a ring whose directory is missing, as after `git clone` of a store
+  or a restore: neither carries empty directories. It failed with "No such file or directory".
 - The desktop program opens the project you pick even when `CYBERBRAIN_STORE` is set in its
   environment; before, every window showed that one store.
 

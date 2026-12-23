@@ -6665,13 +6665,14 @@ fn a_store_comes_back_from_its_backup_with_and_without_the_key() {
         assert!(std::fs::read(to.join("proposals/gross.bin")).unwrap() == large);
         let (_, found) = at(&to, &["recall", "Tor"]);
         assert!(found.contains("Das Tor klemmt."), "{found}");
-        // The log holds, and goes on holding after the next row.
+        // The log holds, and goes on holding after the next row. Ring 3 had no note, so the
+        // backup knew nothing of its directory.
         let (code, said) = at(
             &to,
             &[
                 "write",
                 "--ring",
-                "2",
+                "3",
                 "--kind",
                 "knowledge",
                 "--name",

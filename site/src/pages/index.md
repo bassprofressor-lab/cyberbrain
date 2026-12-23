@@ -60,6 +60,6 @@ All four are the same binary and work on the same store.
 
 ## Status
 
-0.14.0 is young. The README for this release counts 1,343 tests and 19 browser tests, and says it has been run against one operator's real corpus (1,086 notes across five projects) and not much else. The Windows installer is the newest part. If something misbehaves, an [issue](https://github.com/bassprofressor-lab/cyberbrain/issues) helps.
+0.14.0 is young. The README for this release counts 1,344 tests and 19 browser tests, and says it has been run against one operator's real corpus (1,086 notes across five projects) and not much else. The Windows installer is the newest part. If something misbehaves, an [issue](https://github.com/bassprofressor-lab/cyberbrain/issues) helps.
 
 Licence: [FSL-1.1-ALv2](https://github.com/bassprofressor-lab/cyberbrain/blob/main/LICENSE.md). Use it for anything except building a competing product; each release becomes Apache-2.0 two years after it ships.

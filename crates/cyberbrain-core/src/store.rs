@@ -591,6 +591,14 @@ impl Store {
 
     pub fn write(&self, note: &Note) -> Result<PathBuf> {
         let (target, text) = self.validate_write(note)?;
+        // A ring without notes has no directory after a restore or a `git clone`, which carry
+        // files only. A ring that is a link was refused above.
+        if let Some(ring) = target.parent() {
+            fs::create_dir_all(ring).map_err(|e| Error::Io {
+                path: ring.to_path_buf(),
+                source: e,
+            })?;
+        }
         write_atomic(&target, text.as_bytes())?;
         Ok(target)
     }
@@ -1106,6 +1114,16 @@ mod tests {
         let err = store.write(&note(Ring::Session, "s1", "x")).unwrap_err();
         assert!(err.to_string().contains("symbolic link"), "{err}");
         assert!(!elsewhere.join("s1.md").exists());
+    }
+
+    /// Git and a backup carry files, not empty directories: a cloned store had no `r3` and
+    /// every write into that ring failed (2026-12-23).
+    #[test]
+    fn a_ring_directory_that_is_missing_is_made() {
+        let (_dir, store) = fresh();
+        fs::remove_dir(store.ring_dir(Ring::Session)).unwrap();
+        let path = store.write(&note(Ring::Session, "s1", "x")).unwrap();
+        assert!(path.is_file());
     }
 
     #[test]
