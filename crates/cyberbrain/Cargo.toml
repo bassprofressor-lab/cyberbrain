@@ -88,7 +88,7 @@ tokio-rustls = { version = "0.26.5", default-features = false, features = ["ring
 windows-service = "0.8.1"
 # The pseudo-console behind the terminal. No new crate in the graph: windows-sys is already
 # here through the workspace, and these are feature flags on it.
-windows-sys = { version = "0.61.2", features = [
+windows-sys = { version = "0.101.0", features = [
   "Win32_Foundation",
   "Win32_Security",
   # The hub's own key is created with a DACL that inherits nothing. Without this the file
