@@ -30,6 +30,9 @@ const VERSION: &str = "1";
 
 /// The directories that are copied whole.
 const TREES: [&str; 2] = ["notes", "proposals"];
+/// How much of a file goes into one row. SQLite takes no value over a billion bytes, and the
+/// audit log of a store in daily use grows by hundreds of megabytes a year.
+const PART: usize = 1 << 20;
 /// Copied only with `--with-key`.
 const KEYS: &str = "keys";
 
@@ -129,7 +132,10 @@ fn walk(root: &Path, dir: &Path, into: &mut Vec<String>, left_out: &mut Vec<Stri
             .collect::<Vec<_>>()
             .join("/");
         let kind = entry.file_type().map_err(io(&path))?;
-        if kind.is_dir() {
+        // A name that is not UTF-8 cannot be written down and found again, so it is said.
+        if entry.file_name().to_str().is_none() {
+            left_out.push(name);
+        } else if kind.is_dir() {
             walk(root, &path, into, left_out)?;
         } else if kind.is_file() {
             into.push(name);
@@ -216,16 +222,26 @@ pub fn backup(app: &App, to: &Path, with_key: bool) -> Result<BackupReport> {
         conn.execute_batch(
             "PRAGMA journal_mode = OFF;
              CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-             CREATE TABLE files (path TEXT PRIMARY KEY, sha256 TEXT NOT NULL, bytes BLOB NOT NULL);
+             CREATE TABLE files (path TEXT PRIMARY KEY, sha256 TEXT NOT NULL);
+             CREATE TABLE parts (path TEXT NOT NULL, n INTEGER NOT NULL, bytes BLOB NOT NULL,
+                                 PRIMARY KEY (path, n));
              BEGIN;",
         )
         .map_err(sql)?;
-        let put = |name: &str, bytes: &[u8]| {
+        let put = |name: &str, bytes: &[u8]| -> Result<()> {
             conn.execute(
-                "INSERT INTO files (path, sha256, bytes) VALUES (?1, ?2, ?3)",
-                params![name, hash(bytes), bytes],
+                "INSERT INTO files (path, sha256) VALUES (?1, ?2)",
+                params![name, hash(bytes)],
             )
-            .map_err(sql)
+            .map_err(sql)?;
+            for (n, part) in bytes.chunks(PART).enumerate() {
+                conn.execute(
+                    "INSERT INTO parts (path, n, bytes) VALUES (?1, ?2, ?3)",
+                    params![name, n as i64, part],
+                )
+                .map_err(sql)?;
+            }
+            Ok(())
         };
         for name in &names {
             let path = root.join(name);
@@ -357,19 +373,23 @@ impl Held {
         let mut files = BTreeMap::new();
         {
             let mut stmt = conn
-                .prepare("SELECT path, sha256, bytes FROM files")
+                .prepare("SELECT path, sha256 FROM files")
+                .map_err(sql)?;
+            let mut parts = conn
+                .prepare("SELECT bytes FROM parts WHERE path = ?1 ORDER BY n")
                 .map_err(sql)?;
             let rows = stmt
-                .query_map([], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, Vec<u8>>(2)?,
-                    ))
-                })
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
                 .map_err(sql)?;
             for row in rows {
-                let (name, sha, bytes) = row.map_err(sql)?;
+                let (name, sha) = row.map_err(sql)?;
+                let mut bytes = Vec::new();
+                for part in parts
+                    .query_map([&name], |r| r.get::<_, Vec<u8>>(0))
+                    .map_err(sql)?
+                {
+                    bytes.extend(part.map_err(sql)?);
+                }
                 if !allowed(&name) {
                     problems.push(format!("{name:?} does not belong in a store"));
                 } else if hash(&bytes) != sha {

@@ -69,7 +69,7 @@ Eine Antwort ohne Zitat ist ein Fehler, kein schwächeres Ergebnis.
 
 ## Suche
 
-`recall` sucht hybrid, und es gibt keinen Schalter für eine reine Stichwortsuche. Es holt bis zu 50 Kandidaten aus SQLite FTS5 (BM25) und bis zu 50 über die Kosinus-Ähnlichkeit der gespeicherten Vektoren, verschmilzt beide Listen nach Rang, multipliziert mit einem Gewicht je Ring (`[1.15, 1.10, 1.00, 0.92, 0.80]` für Ring 0 bis 4) und gibt die besten acht zurück. Die Gewichte liegen absichtlich nah an 1: Vertrauen entscheidet einen Widerspruch, nicht die Frage, worum es in der Suche ging.
+`recall` sucht hybrid, und es gibt keinen Schalter für eine reine Stichwortsuche. Es holt bis zu 50 Kandidaten aus SQLite FTS5 (BM25) und bis zu 50 über die Kosinus-Ähnlichkeit der gespeicherten Vektoren, verschmilzt beide Listen nach Rang, multipliziert mit einem Gewicht je Ring (`[1.15, 1.10, 1.00, 0.92, 0.80]` für Ring 0 bis 4) und gibt die besten sieben zurück. Bei einer Frage im ganzen Satz zählt die Bedeutung doppelt gegenüber den Wörtern. Die Gewichte liegen absichtlich nah an 1: Vertrauen entscheidet einen Widerspruch, nicht die Frage, worum es in der Suche ging.
 
 Ein paar weitere Regeln, alle in der Ausgabe sichtbar:
 

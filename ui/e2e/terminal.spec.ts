@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { serve, type Serving } from "./serve";
 
 let running: Serving;
@@ -17,6 +17,15 @@ test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("cyberbrain.mode", "expert"));
 });
 
+/**
+ * Typing starts when the terminal has the focus. Until then it is on the button, and the
+ * space and the newline of the command press it again: three terminals instead of one.
+ */
+async function openShell(page: Page) {
+  await page.getByRole("button", { name: "Shell", exact: true }).click();
+  await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
+}
+
 test("the page takes the token out of the address and keeps it", async ({ page }) => {
   await page.goto(running.url);
   await expect(page).toHaveURL(/#\/status$/);
@@ -30,7 +39,7 @@ test("the page takes the token out of the address and keeps it", async ({ page }
 test("a shell opens and answers", async ({ page }) => {
   await page.goto(running.url);
   await page.getByRole("link", { name: /^Terminal/ }).click();
-  await page.getByRole("button", { name: "Shell", exact: true }).click();
+  await openShell(page);
   await page.keyboard.type("echo from-the-browser\n");
   await expect(page.locator(".xterm-rows")).toContainText("from-the-browser");
 });
@@ -43,7 +52,7 @@ test("a shell opens and answers", async ({ page }) => {
 test("switching the language does not kill a running terminal", async ({ page }) => {
   await page.goto(running.url);
   await page.getByRole("link", { name: /^Terminal/ }).click();
-  await page.getByRole("button", { name: "Shell", exact: true }).click();
+  await openShell(page);
   await page.keyboard.type("echo before-the-switch\n");
   await expect(page.locator(".xterm-rows")).toContainText("before-the-switch");
 
@@ -80,7 +89,7 @@ test("the console runs a command against this store", async ({ page }) => {
 test("going to another screen and back leaves a terminal running", async ({ page }) => {
   await page.goto(running.url);
   await page.getByRole("link", { name: /^Terminal/ }).click();
-  await page.getByRole("button", { name: "Shell", exact: true }).click();
+  await openShell(page);
   await page.keyboard.type("echo still-here\n");
   await expect(page.locator(".xterm-rows")).toContainText("still-here");
 

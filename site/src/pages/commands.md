@@ -148,16 +148,17 @@ Summarise a Claude Code session with the local model and file it as a proposal (
 ### recall
 
 ```text
-cyberbrain recall [QUERY] [--id <CITATION>] [-n <N>] [--ring <RING>] [--bereich <B>] [--stand <DATE>]
+cyberbrain recall [QUERY] [--id <CITATION>] [-n <N>] [--ring <RING>] [--bereich <B>] [--stand <DATE>] [--snapshots]
 ```
 
 | Option | |
 |---|---|
 | `--id <CITATION>` | expand a citation to its full note instead of searching |
-| `-n`, `--n <N>` | how many hits, default 8 |
+| `-n`, `--n <N>` | how many hits, default 7 |
 | `--ring <RING>` | exactly this ring |
 | `--bereich <BEREICH>` | only notes of this department, team or domain |
 | `--stand <DATE>` | judge validity as of this day (`YYYY-MM-DD`) or moment (RFC 3339) |
+| `--snapshots` | also search the snapshots kept before a compaction, which are left out otherwise |
 
 ### find
 
@@ -243,6 +244,16 @@ Default port 7777. See [Web page and HTTP API](../serve/).
 | `policy attest [--yes]` | declare the current files in rings 0 and 1 to be the operator's |
 | `policy consent [--withdraw]` | record or withdraw consent for the one model download |
 
+### backup
+
+`cyberbrain backup <FILE> [--with-key]` writes the notes, the proposals, the configuration and the audit log of one store into one file, reads it back and checks it before it reports success. It names what it left out. The signing key goes along only with `--with-key`: whoever has the file then can rewrite the log and sign it again. Never writes over an existing file. For the person who runs the store, not for an agent.
+
+A note you `forget` after the backup is still in that file. If you have a duty to erase, delete the older backups along with the note.
+
+### restore
+
+`cyberbrain restore <FILE> [--to <PATH>]` checks the file, makes a store from it and builds the index. It never writes into a store that exists. Notes erased after the backup was taken are back and have to be erased again. Without the signing key in the file the old audit log is kept beside a new one, and rings 0 and 1 have to be declared yours again with `cyberbrain policy attest`. The embedding model is not in a backup.
+
 ### verify-export
 
 `cyberbrain verify-export <PATH> [--expect-key <FINGERPRINT>]` checks an audit bundle or an erasure report. Needs no store, no configuration and no network. Exits `0` only when the file holds and is signed with the key `--expect-key` names; `4` when it holds but was not checked against a key (consistent, not evidence: whoever can write the log can rewrite and re-hash it); `1` or `2` when it does not hold.
@@ -259,7 +270,7 @@ Run and use a hub: `serve`, `add`, `admin reset`, `service`, `enrol`, `invite`, 
 
 ## Exit codes
 
-`0` when the command did what it was asked. A refusal by policy (a ring that belongs to the operator, a PII hold, a proposal an agent may not accept) exits `3` with the reason on stderr. Checks such as `verify-export`, `hub verify`, `hub backup` and `hub service status` exit non-zero when what they check does not hold, so a scheduled job turns a failure into a failed job.
+`0` when the command did what it was asked. A refusal by policy (a ring that belongs to the operator, a PII hold, a proposal an agent may not accept) exits `3` with the reason on stderr. Checks such as `verify-export`, `hub verify`, `hub backup` and `hub service status` exit non-zero when what they check does not hold, and so do `hub pull` when a note is in conflict and `hub push` when the hub is not collecting or refused a note, so a scheduled job turns a failure into a failed job.
 
 ## Environment
 

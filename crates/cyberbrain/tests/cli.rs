@@ -6630,6 +6630,10 @@ fn a_store_comes_back_from_its_backup_with_and_without_the_key() {
     let cb = Cb::new();
     write_note(&cb);
     std::fs::write(cb.store.join("fremd.bin"), "not ours").unwrap();
+    // Larger than one row of the backup, and not a multiple of it.
+    let large: Vec<u8> = (0..(2 << 20) + 5).map(|i: u32| (i % 251) as u8).collect();
+    std::fs::create_dir_all(cb.store.join("proposals")).unwrap();
+    std::fs::write(cb.store.join("proposals/gross.bin"), &large).unwrap();
     let away = tempfile::tempdir().unwrap();
     for with_key in [false, true] {
         let file = away.path().join(format!("b-{with_key}.cbbackup"));
@@ -6658,6 +6662,7 @@ fn a_store_comes_back_from_its_backup_with_and_without_the_key() {
         let (code, said) = run(Cb::bin().arg("restore").arg(&file).arg("--to").arg(&to));
         assert_eq!(code, Some(0), "{said}");
         assert_eq!(said.contains("is kept at"), !with_key, "{said}");
+        assert!(std::fs::read(to.join("proposals/gross.bin")).unwrap() == large);
         let (_, found) = at(&to, &["recall", "Tor"]);
         assert!(found.contains("Das Tor klemmt."), "{found}");
         // The log holds, and goes on holding after the next row.
@@ -6748,7 +6753,7 @@ fn a_backup_that_does_not_hold_is_not_restored() {
     let cases = [
         (
             "note",
-            "UPDATE files SET bytes = CAST('changed' AS BLOB) WHERE path LIKE 'notes/%'",
+            "UPDATE parts SET bytes = CAST('changed' AS BLOB) WHERE path LIKE 'notes/%'",
             "does not match its hash",
         ),
         (
@@ -6764,7 +6769,7 @@ fn a_backup_that_does_not_hold_is_not_restored() {
         let db = rusqlite::Connection::open(&bad).unwrap();
         if name == "log" {
             let log: Vec<u8> = db
-                .query_row("SELECT bytes FROM files WHERE path = 'audit.db'", [], |r| {
+                .query_row("SELECT bytes FROM parts WHERE path = 'audit.db'", [], |r| {
                     r.get(0)
                 })
                 .unwrap();
@@ -6793,10 +6798,17 @@ fn a_backup_that_does_not_hold_is_not_restored() {
                 .map(|b| format!("{b:02x}"))
                 .collect();
             db.execute(
-                "UPDATE files SET bytes = ?1, sha256 = ?2 WHERE path = 'audit.db'",
-                rusqlite::params![log, sha],
+                "UPDATE files SET sha256 = ?1 WHERE path = 'audit.db'",
+                rusqlite::params![sha],
             )
             .unwrap();
+            let n = db
+                .execute(
+                    "UPDATE parts SET bytes = ?1 WHERE path = 'audit.db'",
+                    rusqlite::params![log],
+                )
+                .unwrap();
+            assert_eq!(n, 1, "the log of a small store is one part");
         } else {
             assert_eq!(db.execute(change, []).unwrap(), 1);
         }

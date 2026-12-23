@@ -57,9 +57,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
-/// Name of the manifest the embedder is verified against, next to the two model files.
-/// Core's config carries no digest fields (see the report), so the manifest lives with the
-/// artefact: `<model_dir>/manifest.json` = `{"weights_blake3": ..., "tokenizer_blake3": ...}`.
 /// What `hub push` exits with when the hub took nothing because it is not collecting (an
 /// expired licence). It was 0, so a timer stayed green for as long as nobody looked, while
 /// not one row arrived. Nothing is lost, but somebody has to renew the licence.
@@ -81,6 +78,9 @@ daemon.sock
 .lock
 ";
 
+/// Name of the manifest the embedder is verified against, next to the two model files.
+/// Core's config carries no digest fields (see the report), so the manifest lives with the
+/// artefact: `<model_dir>/manifest.json` = `{"weights_blake3": ..., "tokenizer_blake3": ...}`.
 pub const MANIFEST_FILE: &str = "manifest.json";
 
 /// Set by `serve` on the processes its command line starts, when the served store refuses

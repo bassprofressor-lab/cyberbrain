@@ -111,7 +111,7 @@ $ cyberbrain hub grant approve bg_01J… --as <zugangsdaten der gegenzeichnenden
 
 Zwei Menschen, weil wer den Hub betreibt, Geräte registriert und ein Geräte-Token aus einer Einladungsdatei lesen kann. Könnte dieselbe Person auch einen Bereich auf ein Gerät richten, wäre jeder Notiztext auf dem Hub nur ein Formular von ihr entfernt.
 
-Auf dem Rechner schickt `cyberbrain hub push --notes` die Notizen, und `cyberbrain hub pull` holt, was der Hub für diesen Rechner hat. `pull` überschreibt nie eine Notiz, die hier seit dem letzten Abruf geändert wurde, sondern meldet sie. Löschungen werden gemeldet und nur mit `--apply-erasures` umgesetzt. Ändern zwei Rechner dieselbe Notiz, entsteht ein Konflikt, den eine Person mit der Rolle `editor` für diesen Bereich mit `hub conflicts` entscheidet.
+Auf dem Rechner schickt `cyberbrain hub push --notes` die Notizen, und `cyberbrain hub pull` holt, was der Hub für diesen Rechner hat. `pull` überschreibt nie eine Notiz, die hier seit dem letzten Abruf geändert wurde, sondern meldet sie. Wurde sie auf beiden Seiten geändert, bleibt Ihr Text, der des Hubs wird gezeigt, und der Rückgabewert ist 1; `hub pull --take <notiz>` übernimmt die Fassung des Hubs. Löschungen werden gemeldet und nur mit `--apply-erasures` umgesetzt. Ändern zwei Rechner dieselbe Notiz, entsteht ein Konflikt, den eine Person mit der Rolle `editor` für diesen Bereich mit `hub conflicts` entscheidet.
 
 `cyberbrain hub erase <name> --bereich <b>` löscht die Kopie auf dem Hub und hinterlässt einen Grabstein. Das geht auch, wenn das Teilen inzwischen abgeschaltet ist. Ein lokales `forget` erreicht den Hub nicht; es sagt das und nennt diesen Befehl.
 

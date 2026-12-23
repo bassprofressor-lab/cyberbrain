@@ -149,16 +149,17 @@ Fasst eine Sitzung von Claude Code mit dem lokalen Modell zusammen und legt sie 
 ### recall
 
 ```text
-cyberbrain recall [ANFRAGE] [--id <ZITAT>] [-n <N>] [--ring <RING>] [--bereich <B>] [--stand <DATUM>]
+cyberbrain recall [ANFRAGE] [--id <ZITAT>] [-n <N>] [--ring <RING>] [--bereich <B>] [--stand <DATUM>] [--snapshots]
 ```
 
 | Option | |
 |---|---|
 | `--id <ZITAT>` | ein Zitat zur ganzen Notiz aufklappen statt zu suchen |
-| `-n`, `--n <N>` | wie viele Treffer, von Haus aus 8 |
+| `-n`, `--n <N>` | wie viele Treffer, von Haus aus 7 |
 | `--ring <RING>` | genau dieser Ring |
 | `--bereich <BEREICH>` | nur Notizen dieser Abteilung, dieses Teams oder Fachgebiets |
 | `--stand <DATUM>` | Gültigkeit zu diesem Tag (`JJJJ-MM-TT`) oder Zeitpunkt (RFC 3339) beurteilen |
+| `--snapshots` | auch die Schnappschüsse durchsuchen, die vor einer Verdichtung entstehen und sonst außen vor bleiben |
 
 ### find
 
@@ -244,6 +245,16 @@ Von Haus aus Port 7777. Siehe [Weboberfläche und HTTP-API](../serve/).
 | `policy attest [--yes]` | die aktuellen Dateien in Ring 0 und 1 zu denen des Betreibers erklären |
 | `policy consent [--withdraw]` | die Zustimmung zum einen Modell-Download festhalten oder zurückziehen |
 
+### backup
+
+`cyberbrain backup <DATEI> [--with-key]` schreibt Notizen, Vorschläge, Einstellungen und Audit-Protokoll eines Stores in eine Datei, liest sie zurück und prüft sie, bevor es Erfolg meldet. Was fehlt, wird genannt. Der Signaturschlüssel ist nur mit `--with-key` dabei: Wer die Datei dann hat, kann das Protokoll umschreiben und neu signieren. Eine vorhandene Datei wird nie überschrieben. Der Befehl ist für die Person, die den Store betreibt, nicht für einen Agenten.
+
+Eine Notiz, die Sie nach der Sicherung mit `forget` löschen, steht weiter in dieser Datei. Wer löschen muss, löscht ältere Sicherungen mit.
+
+### restore
+
+`cyberbrain restore <DATEI> [--to <PFAD>]` prüft die Datei, macht daraus einen Store und baut den Index. In einen vorhandenen Store wird nie geschrieben. Notizen, die nach der Sicherung gelöscht wurden, sind wieder da und müssen erneut gelöscht werden. Fehlt der Signaturschlüssel in der Datei, bleibt das alte Protokoll neben einem neuen erhalten, und Ring 0 und 1 müssen mit `cyberbrain policy attest` neu bestätigt werden. Das Embedding-Modell ist nicht in der Sicherung.
+
 ### verify-export
 
 `cyberbrain verify-export <PFAD> [--expect-key <FINGERABDRUCK>]` prüft ein Audit-Bündel oder einen Löschbericht. Braucht keinen Store, keine Einstellungen und kein Netz. Endet nur dann mit `0`, wenn die Datei hält und mit dem Schlüssel signiert ist, den `--expect-key` nennt; mit `4`, wenn sie hält, aber gegen keinen Schlüssel geprüft wurde (in sich stimmig, aber kein Nachweis: wer das Protokoll schreiben kann, kann es umschreiben und neu hashen); mit `1` oder `2`, wenn sie nicht hält.
@@ -260,7 +271,7 @@ Einen Hub betreiben und nutzen: `serve`, `add`, `admin reset`, `service`, `enrol
 
 ## Rückgabewerte
 
-`0`, wenn der Befehl getan hat, was verlangt war. Eine Ablehnung durch die Regeln (ein Ring, der dem Betreiber gehört, ein PII-Fund, ein Vorschlag, den ein Agent nicht annehmen darf) endet mit `3`, der Grund steht auf stderr. Prüfungen wie `verify-export`, `hub verify`, `hub backup` und `hub service status` enden nicht mit 0, wenn das Geprüfte nicht hält. Ein geplanter Auftrag wird so zu einem fehlgeschlagenen Auftrag.
+`0`, wenn der Befehl getan hat, was verlangt war. Eine Ablehnung durch die Regeln (ein Ring, der dem Betreiber gehört, ein PII-Fund, ein Vorschlag, den ein Agent nicht annehmen darf) endet mit `3`, der Grund steht auf stderr. Prüfungen wie `verify-export`, `hub verify`, `hub backup` und `hub service status` enden nicht mit 0, wenn das Geprüfte nicht hält, ebenso `hub pull` bei einem Konflikt und `hub push`, wenn der Hub nicht sammelt oder eine Notiz ablehnt. Ein geplanter Auftrag wird so zu einem fehlgeschlagenen Auftrag.
 
 ## Umgebungsvariablen
 

@@ -68,7 +68,7 @@ An answer without a citation is a bug, not a lesser result.
 
 ## Recall
 
-`recall` is hybrid, and there is no switch to make it lexical only. It takes up to 50 candidates from SQLite FTS5 (BM25) and up to 50 by cosine similarity over the stored vectors, fuses both lists by reciprocal rank, multiplies by a weight per ring (`[1.15, 1.10, 1.00, 0.92, 0.80]` for rings 0 to 4) and returns the top 8. The weights sit close to 1 on purpose: trust settles a contradiction, it does not decide what a question was about.
+`recall` is hybrid, and there is no switch to make it lexical only. It takes up to 50 candidates from SQLite FTS5 (BM25) and up to 50 by cosine similarity over the stored vectors, fuses both lists by reciprocal rank, multiplies by a weight per ring (`[1.15, 1.10, 1.00, 0.92, 0.80]` for rings 0 to 4) and returns the top 7. A question in a sentence weighs meaning twice against words. The weights sit close to 1 on purpose: trust settles a contradiction, it does not decide what a question was about.
 
 A few more rules, all visible in the output:
 

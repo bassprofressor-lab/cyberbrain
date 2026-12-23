@@ -192,17 +192,6 @@ fn credential_from(
     Ok(Some(given.to_string()))
 }
 
-/// Who is at this command line: the operator, or an agent running it through its shell?
-///
-/// 2026-09-25: every CLI command opened the store as `Actor::Operator`. An agent that ran
-/// `cyberbrain write --ring 0` through Bash therefore passed the ring-owner check that 0.6.1
-/// put into `App::write`, and the audit log recorded it as the operator — 3,437 of 4,062 rows
-/// in one store said "operator", most of them agents. Claude Code sets `CLAUDECODE=1` for the
-/// commands it runs; `CYBERBRAIN_AGENT=<name>` lets any other harness say the same.
-///
-/// This is attribution and a guard against the ordinary course of work, not a boundary
-/// against an agent that sets out to lie: it controls its own environment. Unsetting the
-/// variable next to a `cyberbrain` call is what the pre-tool-use hook refuses for Bash.
 /// A backup holds every note of every bereich and, when asked, the signing key; a restore
 /// starts a log. Neither is an agent's to do.
 fn only_the_operator(what: &str) -> Result<()> {
@@ -215,6 +204,17 @@ fn only_the_operator(what: &str) -> Result<()> {
     }
 }
 
+/// Who is at this command line: the operator, or an agent running it through its shell?
+///
+/// 2026-09-25: every CLI command opened the store as `Actor::Operator`. An agent that ran
+/// `cyberbrain write --ring 0` through Bash therefore passed the ring-owner check that 0.6.1
+/// put into `App::write`, and the audit log recorded it as the operator — 3,437 of 4,062 rows
+/// in one store said "operator", most of them agents. Claude Code sets `CLAUDECODE=1` for the
+/// commands it runs; `CYBERBRAIN_AGENT=<name>` lets any other harness say the same.
+///
+/// This is attribution and a guard against the ordinary course of work, not a boundary
+/// against an agent that sets out to lie: it controls its own environment. Unsetting the
+/// variable next to a `cyberbrain` call is what the pre-tool-use hook refuses for Bash.
 fn cli_actor() -> Actor {
     // The environment first; then, on Linux, the processes that started this one, because an
     // agent can drop the marker from its own environment but not from its ancestors' (F1,

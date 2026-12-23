@@ -110,7 +110,7 @@ $ cyberbrain hub grant approve bg_01J… --as <countersigner credential>
 
 Two people, because whoever runs the hub registers devices and can read a device token out of an invitation file. If that person could also point a bereich at a device, every note text on the hub would be one form away from them.
 
-On the machine, `cyberbrain hub push --notes` sends the notes, and `cyberbrain hub pull` takes what the hub holds for this machine. `pull` never overwrites a note changed here since the last pull; it reports it. Erasures are reported and acted on only with `--apply-erasures`. Two machines that changed the same note produce a conflict, which an `editor` of that bereich settles with `hub conflicts`.
+On the machine, `cyberbrain hub push --notes` sends the notes, and `cyberbrain hub pull` takes what the hub holds for this machine. `pull` never overwrites a note changed here since the last pull; it reports it. If the note changed on both sides, your text stays, the hub's is shown and the exit code is 1; `hub pull --take <note>` takes the hub's version. Erasures are reported and acted on only with `--apply-erasures`. Two machines that changed the same note produce a conflict, which an `editor` of that bereich settles with `hub conflicts`.
 
 `cyberbrain hub erase <name> --bereich <b>` removes the hub's copy and leaves a tombstone. It works even with sharing switched off. A local `forget` does not reach the hub; it says so and names this command.
 
