@@ -61,6 +61,6 @@ Alle vier sind dasselbe Programm und arbeiten auf demselben Store.
 
 ## Stand
 
-0.14.1 ist jung. Das README dieser Version zählt 1.349 Tests und 20 Browsertests und sagt, dass es an einem echten Bestand eines Betreibers lief (1.086 Notizen in fünf Projekten) und an wenig sonst. Das Windows-Installationsprogramm ist der neueste Teil. Wenn etwas hakt, hilft ein [Issue](https://github.com/bassprofressor-lab/cyberbrain/issues).
+0.14.1 ist jung. Das README dieser Version zählt 1.345 Tests und 19 Browsertests und sagt, dass es an einem echten Bestand eines Betreibers lief (1.086 Notizen in fünf Projekten) und an wenig sonst. Das Windows-Installationsprogramm ist der neueste Teil. Wenn etwas hakt, hilft ein [Issue](https://github.com/bassprofressor-lab/cyberbrain/issues).
 
 Lizenz: [FSL-1.1-ALv2](https://github.com/bassprofressor-lab/cyberbrain/blob/main/LICENSE.md). Für alles nutzbar außer für ein Konkurrenzprodukt; jede Version wird zwei Jahre nach ihrem Erscheinen Apache-2.0.

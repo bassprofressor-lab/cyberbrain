@@ -81,7 +81,9 @@ Ein paar weitere Regeln, alle in der Ausgabe sichtbar:
 
 ## Widersprüche
 
-Ist ein lokales Inferenzmodell eingestellt (`[inference] model`), fragt die Suche es, ob sich Treffer aus verschiedenen Ringen widersprechen. Der niedrigere Ring gewinnt, und das Ergebnis trägt eine `conflict`-Markierung mit beiden Zitaten. Zwei widersprüchliche Abschnitte im selben Ring haben keinen Gewinner; beide werden gemeldet, ein Mensch entscheidet.
+Ist ein lokales Inferenzmodell eingestellt (`[inference] model`), fragt die Suche es, ob sich Treffer aus verschiedenen Ringen widersprechen. Der niedrigere Ring gewinnt, und das Ergebnis trägt eine `conflict`-Markierung mit beiden Zitaten.
+
+Zwei Notizen im selben Ring haben keinen Gewinner. Für sie vergleicht die Suche ab der Version nach 0.14.1 den Wortlaut der Treffer, ohne Modell: Verneint ein Satz, was der andere sagt, oder nennt er für dieselbe Sache eine andere Zahl, werden beide mit der Zeile `MAY CONTRADICT` zitiert, und du entscheidest. Gilt die neuere, räumt das mitgegebene `cyberbrain invalidate … --by …` auf. Widersprüche in ganz anderen Worten findet sie nicht.
 
 Die Prüfung hat ein Zeitbudget (`contradiction_budget_ms`, von Haus aus 3.000 ms). Dauert sie länger, kommen die Treffer trotzdem, mit dem Hinweis, dass nicht geprüft wurde. Ohne Modell entfällt sie, und die Ausgabe sagt das.
 
