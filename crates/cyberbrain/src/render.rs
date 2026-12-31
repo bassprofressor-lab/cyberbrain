@@ -259,6 +259,21 @@ pub fn recall(r: &RecallResult) -> String {
             c.winner, c.loser, c.reason
         );
     }
+    for d in &r.disagreements {
+        let _ = writeln!(
+            s,
+            "MAY CONTRADICT, both ring {}, no winner: {} ({}) \"{}\" / newer {} ({}) \"{}\". Read both; if the newer holds: cyberbrain invalidate {} --by {}",
+            d.ring.as_u8(),
+            d.older,
+            d.older_citation,
+            d.older_says,
+            d.newer,
+            d.newer_citation,
+            d.newer_says,
+            d.older,
+            d.newer
+        );
+    }
     for p in &r.same_topic {
         let _ = writeln!(
             s,

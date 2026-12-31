@@ -475,6 +475,13 @@ contradictory by the configured local model (§11), the lower ring wins and the 
 carries a `conflict` marker naming both citations. Without a local model configured, this
 check is skipped and its absence is stated in the output.
 
+Inside one ring there is no winner. The hits returned are compared by their wording alone, with
+no model and no vectors: when one sentence of each speaks of the same thing and one denies what
+the other states, names the opposite state (enabled/disabled, allowed/forbidden,
+mandatory/optional) or gives another value for the same quantity, the result carries a
+`disagreements` entry quoting both, older first. At most one per recall. It misses what is said
+in different words and claims neither that the two do contradict nor which is right.
+
 ---
 
 ## 8. CLI surface

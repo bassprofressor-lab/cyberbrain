@@ -388,11 +388,30 @@ pub struct SameTopic {
     pub cosine: f32,
 }
 
+/// Two hits of one ring that seem to say opposite things (2026-12-31), found by their wording
+/// alone. A ring has no precedence inside itself, so unlike [`Conflict`] this names no winner:
+/// both are quoted for a person, or the agent asking, to settle.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Disagreement {
+    pub ring: Ring,
+    /// The note updated earlier, by name.
+    pub older: String,
+    pub older_citation: String,
+    /// The sentence in question, shortened.
+    pub older_says: String,
+    pub newer: String,
+    pub newer_citation: String,
+    pub newer_says: String,
+}
+
 /// The full answer to a recall, including what could not be checked.
 #[derive(Debug, Clone, Serialize)]
 pub struct RecallResult {
     pub hits: Vec<Hit>,
     pub conflicts: Vec<Conflict>,
+    /// Hits of one ring that may contradict each other. Left out of JSON when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disagreements: Vec<Disagreement>,
     /// Near-identical hits with no supersession between them. Left out of JSON when empty,
     /// so a consumer that predates it sees nothing new.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

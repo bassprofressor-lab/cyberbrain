@@ -288,6 +288,17 @@ export interface Conflict {
   reason: string;
 }
 
+/** Two hits of one ring that seem to say opposite things (`cyberbrain_core::Disagreement`). */
+export interface Disagreement {
+  ring: Ring;
+  older: string;
+  older_citation: Citation;
+  older_says: string;
+  newer: string;
+  newer_citation: Citation;
+  newer_says: string;
+}
+
 /** Two hits nearly alike with no supersession between them (`cyberbrain_core::SameTopic`). */
 export interface SameTopic {
   older: string;
@@ -304,6 +315,8 @@ export interface SameTopic {
 export interface RecallResult {
   hits: Hit[];
   conflicts: Conflict[];
+  /** Absent when empty. */
+  disagreements?: Disagreement[];
   /** Absent when empty. */
   same_topic?: SameTopic[];
   /** Checks that were skipped and why. Rendered verbatim; never empty out of politeness. */

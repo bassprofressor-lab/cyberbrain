@@ -324,6 +324,11 @@ const FILLER: [&str; 136] = [
     "über",
 ];
 
+/// Whether a word (lower case) carries a sentence and not its subject.
+pub fn is_filler(word: &str) -> bool {
+    FILLER.binary_search(&word).is_ok()
+}
+
 /// How much a semantic rank counts against a lexical one: 2 for a question in a sentence, 1
 /// for a list of keywords.
 ///
@@ -728,6 +733,7 @@ impl Index {
         Ok(RecallResult {
             hits,
             conflicts: Vec::new(),
+            disagreements: Vec::new(),
             same_topic: Vec::new(),
             caveats,
         })

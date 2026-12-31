@@ -6820,3 +6820,49 @@ fn a_backup_that_does_not_hold_is_not_restored() {
         assert!(!to.exists() && !away.path().join("out.md").exists());
     }
 }
+
+/// Two notes of one ring that say opposite things, in a store without any model: recall quotes
+/// both and names the command that settles it, once and on one line; settled, it is quiet.
+/// Calibrated against the state before: 0.14.1 returned both hits without a word, because the
+/// model check covers different rings only and `same_topic` needs vectors.
+#[test]
+fn recall_warns_of_two_notes_of_one_ring_that_contradict_each_other() {
+    let cb = Cb::new();
+    cb.write(
+        "2",
+        "freigabe-alt",
+        "Zahlungen ab 500 Euro brauchen die Freigabe von Frau Berger.",
+    );
+    backdate(&cb, "freigabe-alt", "2026-10-01T10:00:00Z");
+    cb.ok(&["scan"]);
+    cb.write(
+        "2",
+        "freigabe-neu",
+        "Zahlungen brauchen keine Freigabe mehr, auch nicht ab 500 Euro.",
+    );
+    let q = "Wer muss Zahlungen ab 500 Euro freigeben?";
+    let v = cb.ok(&["recall", q]);
+    let d = &v["disagreements"];
+    assert_eq!(d.as_array().map(Vec::len), Some(1), "{v:#}");
+    assert_eq!(d[0]["older"], "freigabe-alt");
+    assert_eq!(d[0]["newer"], "freigabe-neu");
+    let t = text_of(&cb.run(&["recall", q]));
+    assert_eq!(t.matches("MAY CONTRADICT, both ring 2").count(), 1, "{t}");
+    assert!(
+        t.contains("cyberbrain invalidate freigabe-alt --by freigabe-neu"),
+        "{t}"
+    );
+
+    cb.ok(&["invalidate", "freigabe-alt", "--by", "freigabe-neu"]);
+    let after = cb.ok(&["recall", q]);
+    assert!(after.get("disagreements").is_none(), "{after:#}");
+
+    // Different rings are the model check's business: the lower one wins there.
+    cb.write(
+        "3",
+        "freigabe-r3",
+        "Zahlungen ab 500 Euro brauchen Freigabe.",
+    );
+    let across = cb.ok(&["recall", q]);
+    assert!(across.get("disagreements").is_none(), "{across:#}");
+}

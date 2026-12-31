@@ -265,6 +265,24 @@ export function SearchScreen({ route }: { route: Route }) {
               </div>
             ) : null}
 
+            {result.disagreements?.map((d) => (
+              <div key={d.older_citation + d.newer_citation} className="alert alert-warn mb-3" role="note">
+                <div className="text-sm font-medium text-warn">{t.search.disagree}</div>
+                <ul className="mt-2 space-y-2 text-xs">
+                  {[
+                    { when: t.search.older, cit: d.older_citation, says: d.older_says },
+                    { when: t.search.newer, cit: d.newer_citation, says: d.newer_says },
+                  ].map((x) => (
+                    <li key={x.cit} className="flex flex-wrap items-center gap-2">
+                      <span className="text-fg-muted w-12">{x.when}</span>
+                      <CitationChip citation={x.cit} size="sm" />
+                      <span className="text-fg-muted">{x.says}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+
             {hits.length === 0 && !loading ? (
               <Empty title={t.search.noHits(q, ring)} icon="search">
                 {ring !== null ? t.search.tryAllRings : t.search.tryWords}

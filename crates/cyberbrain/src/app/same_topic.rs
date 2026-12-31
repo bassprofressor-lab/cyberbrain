@@ -44,6 +44,20 @@ impl App {
     }
 }
 
+/// Whether two hits are worth comparing: from different notes, both still holding, and
+/// neither linking to the other (that relation is shown as "newer notes link here").
+pub(super) fn comparable(a: &Hit, b: &Hit) -> bool {
+    let open = |h: &Hit| h.superseded_by.is_none() && h.invalid_at.is_none();
+    let linked = a.newer_links.iter().any(|l| l.name == b.note_name)
+        || b.newer_links.iter().any(|l| l.name == a.note_name);
+    a.note_id != b.note_id && open(a) && open(b) && !linked
+}
+
+/// Older by `updated`; without dates, the lower-ranked one, which is `b`, counts as older.
+pub(super) fn first_is_older(a: &Hit, b: &Hit) -> bool {
+    matches!((a.updated, b.updated), (Some(x), Some(y)) if x <= y)
+}
+
 /// The pure part, for tests: pairs of hits from different notes whose unit vectors score at
 /// least `min`, best first, at most `max`, one per pair of notes. Left out: a hit already
 /// marked replaced or no longer valid (the reader is told so on its line), and a pair where
@@ -54,17 +68,11 @@ pub fn same_topic_pairs(
     min: f32,
     max: usize,
 ) -> Vec<SameTopic> {
-    let open = |h: &Hit| h.superseded_by.is_none() && h.invalid_at.is_none();
     let mut best: HashMap<(NoteId, NoteId), (f32, usize, usize)> = HashMap::new();
     for i in 0..hits.len() {
         for j in i + 1..hits.len() {
             let (a, b) = (&hits[i], &hits[j]);
-            if a.note_id == b.note_id || !open(a) || !open(b) {
-                continue;
-            }
-            let linked = a.newer_links.iter().any(|l| l.name == b.note_name)
-                || b.newer_links.iter().any(|l| l.name == a.note_name);
-            if linked {
+            if !comparable(a, b) {
                 continue;
             }
             let (Some(va), Some(vb)) = (vectors.get(&a.citation), vectors.get(&b.citation)) else {
@@ -95,12 +103,7 @@ pub fn same_topic_pairs(
         .into_iter()
         .map(|(c, i, j)| {
             let (a, b) = (&hits[i], &hits[j]);
-            // Older by `updated`; without dates, the lower-ranked one counts as older.
-            let (old, new) = match (a.updated, b.updated) {
-                (Some(x), Some(y)) if x > y => (b, a),
-                (Some(_), Some(_)) => (a, b),
-                _ => (b, a),
-            };
+            let (old, new) = if first_is_older(a, b) { (a, b) } else { (b, a) };
             SameTopic {
                 older: old.note_name.clone(),
                 older_citation: old.citation.clone(),

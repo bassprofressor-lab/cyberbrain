@@ -80,7 +80,9 @@ A few more rules, all visible in the output:
 
 ## Contradictions
 
-With a local inference model configured (`[inference] model`), recall asks it whether hits from different rings contradict each other. The lower ring wins, and the result carries a `conflict` marker naming both citations. Two contradicting blocks in the same ring have no winner; both are reported for a person to settle.
+With a local inference model configured (`[inference] model`), recall asks it whether hits from different rings contradict each other. The lower ring wins, and the result carries a `conflict` marker naming both citations.
+
+Two notes in the same ring have no winner. For those, recall compares the wording of the hits, without a model: if one sentence denies what the other says, or gives another number for the same thing, both are quoted with the line `MAY CONTRADICT`, and you decide. If the newer one holds, the printed `cyberbrain invalidate … --by …` settles it. Contradictions put in entirely different words are not found.
 
 The check has a budget (`contradiction_budget_ms`, default 3,000 ms). If it runs over, the hits come back anyway with a caveat that the check did not run. Without a model it is skipped, and the output says so.
 

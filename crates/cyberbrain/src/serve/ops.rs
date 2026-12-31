@@ -121,6 +121,7 @@ pub async fn recall(
     Ok(Json(RecallResult {
         hits,
         conflicts: result.conflicts,
+        disagreements: result.disagreements,
         same_topic: result.same_topic,
         caveats,
         mode,

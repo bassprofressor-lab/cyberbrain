@@ -12,6 +12,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## [Unreleased]
 
+### Added
+
+- **`recall` warns when two notes of one ring may contradict each other.** "Payments from 500
+  euros need Ms Berger's approval" and "payments no longer need approval" used to come back at
+  100 % and 98 % without a word: the model check only looks across rings. The hits are now
+  compared by their wording, with no model, no vectors and no request. Named are a denial of the
+  same thing, opposite states (enabled/disabled, allowed/forbidden, mandatory/optional) and
+  another number for the same quantity, in German and English. One line per recall at most,
+  with both quotes and the command that settles it; the web page shows it too. On a store of
+  5,700 notes it spoke on 1 of 40 everyday questions. It does not find a contradiction put in
+  other words, and it does not say who is right.
+
+### Changed
+
+- The remark under a search whose hits are all in one ring is shorter, so an answer without a
+  warning costs fewer tokens than before.
+- ONNX Runtime is started with its usage reporting switched off (`documents` feature).
+  Microsoft's Windows builds have it on unless a program says otherwise.
+- Every dependency at its newest release, among them rusqlite 0.44, oar-ocr 0.12 and ort
+  rc.15, except `tokenizers`, which stays on 0.23: 1.0 is a rewrite, and every stored vector
+  depends on it. The patched copy of oar-ocr is gone, and with it zip, chrono, ttf-parser and
+  the C library onig. Rust 1.101.
+
 ## [0.14.1] - 2026-12-23
 
 ### Fixed

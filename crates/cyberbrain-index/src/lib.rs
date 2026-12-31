@@ -42,7 +42,7 @@ pub use index::{
     ProfileChange, Scrubbed, SharedBlocks, UpsertOutcome, WalCheckpoint, content_hash,
 };
 pub use recall::{
-    DEDUP_MIN_CHARS, Everyone, NoteFacts, RRF_K, RecallOptions, Visibility, dedup_key,
+    DEDUP_MIN_CHARS, Everyone, NoteFacts, RRF_K, RecallOptions, Visibility, dedup_key, is_filler,
 };
 pub use rules::{RuleBlock, prompt_terms};
 pub use schema::SCHEMA_VERSION;

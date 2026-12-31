@@ -167,11 +167,8 @@ pub fn spans_rings(hits: &[Hit]) -> bool {
 }
 
 /// The caveat for hits that are all in one ring.
-pub fn one_ring_caveat(hits: usize) -> String {
-    format!(
-        "{F_CONTRADICTION} skipped: all {hits} hits are in one ring, and conflicts are defined \
-         across rings"
-    )
+pub fn one_ring_caveat() -> String {
+    format!("{F_CONTRADICTION} skipped: all hits in one ring, compared by wording only")
 }
 
 /// What the recall path calls: one model call over the whole hit list. Returns the
@@ -183,7 +180,7 @@ pub async fn find_conflicts(client: &LlmClient, hits: &[Hit]) -> (Vec<Conflict>,
         caveats.push(c);
     }
     if !spans_rings(hits) {
-        caveats.push(one_ring_caveat(hits.len()));
+        caveats.push(one_ring_caveat());
         return (Vec::new(), caveats);
     }
 

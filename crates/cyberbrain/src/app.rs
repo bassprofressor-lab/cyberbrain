@@ -2611,7 +2611,15 @@ impl App {
         // After the index lock is released: both take it, or the audit log, briefly.
         self.annotate_code_drift(&mut result.hits);
         self.annotate_signoffs(&mut result.hits);
+        result.disagreements = disagree::disagreements(&result.hits, disagree::DISAGREE_MAX);
         result.same_topic = self.same_topic(&result.hits);
+        // One line per pair: that two notes disagree says more than that they are alike.
+        let named = &result.disagreements;
+        result.same_topic.retain(|p| {
+            !named
+                .iter()
+                .any(|d| d.older == p.older && d.newer == p.newer)
+        });
         // Recorded before anything is handed back, and the search fails if it cannot be.
         if self.searches_recorded() {
             let bereiche = self.hit_bereiche(&result.hits)?;
@@ -2715,7 +2723,7 @@ impl App {
         // the check, after the client was opened, and the instant return was booked in the
         // ledger as a completed check of 0 ms.
         if !cyberbrain_llm::tasks::spans_rings(hits) {
-            return Err(cyberbrain_llm::tasks::one_ring_caveat(hits.len()));
+            return Err(cyberbrain_llm::tasks::one_ring_caveat());
         }
         if let Some(reason) = self.llm_unconfigured() {
             return Err(format!("contradiction check skipped: {reason}"));
@@ -7173,6 +7181,7 @@ fn normalise_link_target(name: &str) -> String {
 
 mod access_log;
 mod anchoring;
+mod disagree;
 mod embed_bench;
 mod same_topic;
 mod signoff;
@@ -7771,7 +7780,7 @@ mod recall_check_tests {
         assert!(
             r.caveats
                 .iter()
-                .any(|c| c.contains("all 2 hits are in one ring")),
+                .any(|c| c.contains("compared by wording only")),
             "{:?}",
             r.caveats
         );
