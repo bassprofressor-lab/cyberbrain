@@ -53,7 +53,7 @@ fn install_tls_provider() {
     TLS_PROVIDER.call_once(|| {
         // The egress transport installs the same one; whoever gets there first wins and the
         // other call is a no-op.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = cyberbrain_llm::tls_provider().install_default();
     });
 }
 
@@ -104,7 +104,9 @@ pub fn load(cert: &Path, key: &Path) -> Result<Certificate> {
     })?;
     let key_der = PrivateKeyDer::from_pem_file(key)
         .map_err(|e| Error::Config(format!("cannot read the key {}: {e}", key.display())))?;
-    let mut config = ServerConfig::builder()
+    let mut config = ServerConfig::builder_with_provider(Arc::new(cyberbrain_llm::tls_provider()))
+        .with_safe_default_protocol_versions()
+        .map_err(|e| Error::Config(format!("TLS versions: {e}")))?
         .with_no_client_auth()
         .with_single_cert(chain, key_der)
         .map_err(|e| {

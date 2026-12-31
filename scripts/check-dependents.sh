@@ -13,8 +13,10 @@
 #
 # Light depends on cyberbrain-core and cyberbrain-index from crates.io, pinned exactly. The
 # pin is raised to this core's version and both crates are patched to the checkout, which is
-# what Light's own next release would do; nothing else in Light is touched. A break shows up
-# as a failed build or test, which is the point.
+# what Light's own next release would do. Light names rusqlite itself, and one binary can link
+# SQLite only once, so that line is raised to the core's too (2026-12-31; until then the core
+# was held at rusqlite 0.41 instead). Nothing else in Light is touched. A break shows up as a
+# failed build or test, which is the point.
 #
 # cyberbrain-business depends on the core by path (`../cyberbrain-p0/crates/...`). The core
 # checkout is linked there when that path does not already exist.
@@ -38,12 +40,18 @@ light)
     fi
     sed -i.bak -E "s/^($c = \")=?[0-9]+\.[0-9]+\.[0-9]+(\")/\1=$version\2/" Cargo.toml
   done
+  rusqlite=$(sed -nE 's/^rusqlite = \{ version = "([0-9.]+)".*/\1/p' "$core/crates/cyberbrain-index/Cargo.toml")
+  [ -n "$rusqlite" ] || { echo "::error::no rusqlite version found in cyberbrain-index"; exit 1; }
+  if ! grep -q "^rusqlite = .*\"$rusqlite\"" Cargo.toml; then
+    echo "::notice::Light's next release has to raise rusqlite to $rusqlite with the core"
+    sed -i.bak -E "/^rusqlite = /s/\"[0-9]+\.[0-9]+\.[0-9]+\"/\"$rusqlite\"/" Cargo.toml
+  fi
   rm -f Cargo.toml.bak
   patch=(
     --config "patch.crates-io.cyberbrain-core.path=\"$core/crates/cyberbrain-core\""
     --config "patch.crates-io.cyberbrain-index.path=\"$core/crates/cyberbrain-index\""
   )
-  cargo "${patch[@]}" update -p cyberbrain-core -p cyberbrain-index
+  cargo "${patch[@]}" update -p cyberbrain-core -p cyberbrain-index -p rusqlite
   # A patch that does not apply is only a warning to cargo; here it would mean Light was
   # built against crates.io and the check proved nothing.
   cargo "${patch[@]}" tree -i cyberbrain-core --prefix none | head -1 | grep -q "($core/crates/cyberbrain-core)" || {

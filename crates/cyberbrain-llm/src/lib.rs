@@ -58,7 +58,7 @@ mod mock;
 pub use address::{AddressClass, EndpointPolicy, Resolver, SystemResolver, ValidatedEndpoint};
 pub use audit::{AuditSink, CallKind, CallOutcome, InferenceEvent, MemoryAuditSink, NullAuditSink};
 pub use backend::{Backend, Probe};
-pub use client::{LlmClient, LlmConfig};
+pub use client::{LlmClient, LlmConfig, tls_provider};
 pub use cyberbrain_core::{EgressPurpose, Error, Result};
 pub use degrade::{Degraded, Feature};
 pub use embed::{EmbedApi, InstalledModel, OllamaEmbedConfig, OllamaEmbedder, ShownModel};

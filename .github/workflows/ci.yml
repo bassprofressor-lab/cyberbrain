@@ -52,7 +52,7 @@ jobs:
       # bundles; without it the signed half of the comparison skips itself the same way.
       # Versions pinned (N11), the current releases on PyPI on 2026-11-20.
       - if: matrix.os == 'ubuntu-24.04'
-        run: pip install --break-system-packages blake3==1.0.11 cryptography==50.0.2
+        run: pip install --break-system-packages blake3==1.0.12 cryptography==51.0.1
       # --no-fail-fast: cargo otherwise stops at the first failing test binary, and on
       # windows a failure in the hook tests hid four more in cyberbrain-embed (2026-09-28).
       - run: cargo test --locked --workspace --no-default-features --no-fail-fast

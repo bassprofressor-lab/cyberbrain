@@ -816,78 +816,6 @@ impl From<NoteKindArg> for cyberbrain_core::NoteKind {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_command_surface_is_well_formed() {
-        tree().clone().debug_assert();
-    }
-
-    /// SPEC §8 lists the commands; this pins the list so one cannot quietly disappear.
-    #[test]
-    fn every_command_in_the_spec_is_reachable() {
-        let cmd = tree();
-        let names: Vec<&str> = cmd.get_subcommands().map(|s| s.get_name()).collect();
-        for expected in [
-            "init", "scan", "recall", "find", "write", "forget", "doctor", "status", "export",
-            "import", "serve", "hook", "mcp", "policy",
-        ] {
-            assert!(
-                names.contains(&expected),
-                "{expected} is missing from the CLI"
-            );
-        }
-    }
-
-    /// The compliance surface is only worth something if it can be printed. The obligation
-    /// catalogue existed from the first profile and was reachable from nowhere for months.
-    #[test]
-    fn the_policy_surface_can_print_what_it_claims() {
-        let cmd = tree();
-        let policy = cmd.find_subcommand("policy").unwrap();
-        let subs: Vec<&str> = policy.get_subcommands().map(|s| s.get_name()).collect();
-        for expected in [
-            "egress",
-            "obligations",
-            "audit",
-            "subject",
-            "retention",
-            "model-card",
-        ] {
-            assert!(subs.contains(&expected), "policy {expected} is missing");
-        }
-    }
-
-    /// Every state-changing command takes --dry-run (SPEC §8).
-    #[test]
-    fn state_changing_commands_offer_dry_run() {
-        let cmd = tree();
-        for name in ["scan", "write", "forget", "import"] {
-            let sub = cmd.find_subcommand(name).unwrap();
-            assert!(
-                sub.get_arguments().any(|a| a.get_long() == Some("dry-run")),
-                "{name} must offer --dry-run"
-            );
-        }
-        let policy = cmd.find_subcommand("policy").unwrap();
-        let retention = policy.find_subcommand("retention").unwrap();
-        assert!(
-            retention
-                .get_arguments()
-                .any(|a| a.get_long() == Some("dry-run"))
-        );
-    }
-
-    #[test]
-    fn all_hook_events_exist() {
-        // Seven harness events; session start comes whole or in two halves; and the
-        // snapshot the compaction mod calls, which no settings hook does.
-        assert_eq!(HookEvent::value_variants().len(), 10);
-    }
-}
-
 #[derive(Debug, Subcommand)]
 pub enum AdminCommand {
     /// Forget the password. The next visit from the hub's own machine sets a new one.
@@ -1530,4 +1458,76 @@ pub enum PrincipalCommand {
 /// `--stand`, `--valid-from`, `--invalid-at`, `invalidate --at`: a date or a timestamp.
 fn moment(s: &str) -> Result<jiff::Timestamp, String> {
     cyberbrain_core::types::moment::parse(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_command_surface_is_well_formed() {
+        tree().clone().debug_assert();
+    }
+
+    /// SPEC §8 lists the commands; this pins the list so one cannot quietly disappear.
+    #[test]
+    fn every_command_in_the_spec_is_reachable() {
+        let cmd = tree();
+        let names: Vec<&str> = cmd.get_subcommands().map(|s| s.get_name()).collect();
+        for expected in [
+            "init", "scan", "recall", "find", "write", "forget", "doctor", "status", "export",
+            "import", "serve", "hook", "mcp", "policy",
+        ] {
+            assert!(
+                names.contains(&expected),
+                "{expected} is missing from the CLI"
+            );
+        }
+    }
+
+    /// The compliance surface is only worth something if it can be printed. The obligation
+    /// catalogue existed from the first profile and was reachable from nowhere for months.
+    #[test]
+    fn the_policy_surface_can_print_what_it_claims() {
+        let cmd = tree();
+        let policy = cmd.find_subcommand("policy").unwrap();
+        let subs: Vec<&str> = policy.get_subcommands().map(|s| s.get_name()).collect();
+        for expected in [
+            "egress",
+            "obligations",
+            "audit",
+            "subject",
+            "retention",
+            "model-card",
+        ] {
+            assert!(subs.contains(&expected), "policy {expected} is missing");
+        }
+    }
+
+    /// Every state-changing command takes --dry-run (SPEC §8).
+    #[test]
+    fn state_changing_commands_offer_dry_run() {
+        let cmd = tree();
+        for name in ["scan", "write", "forget", "import"] {
+            let sub = cmd.find_subcommand(name).unwrap();
+            assert!(
+                sub.get_arguments().any(|a| a.get_long() == Some("dry-run")),
+                "{name} must offer --dry-run"
+            );
+        }
+        let policy = cmd.find_subcommand("policy").unwrap();
+        let retention = policy.find_subcommand("retention").unwrap();
+        assert!(
+            retention
+                .get_arguments()
+                .any(|a| a.get_long() == Some("dry-run"))
+        );
+    }
+
+    #[test]
+    fn all_hook_events_exist() {
+        // Seven harness events; session start comes whole or in two halves; and the
+        // snapshot the compaction mod calls, which no settings hook does.
+        assert_eq!(HookEvent::value_variants().len(), 10);
+    }
 }

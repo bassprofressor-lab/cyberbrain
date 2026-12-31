@@ -77,7 +77,7 @@ static TLS_PROVIDER: Once = Once::new();
 fn install_tls_provider() {
     TLS_PROVIDER.call_once(|| {
         // Another crate may have installed one already; that is fine.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = cyberbrain_llm::tls_provider().install_default();
     });
 }
 
@@ -246,7 +246,7 @@ fn client(ticket: &EgressTicket, pin: Option<CertificatePin>) -> Result<reqwest:
         .https_only(ticket.purpose() == EgressPurpose::ModelDownload || pin.is_some())
         .resolve_to_addrs(&dest.host, &pinned);
     if let Some(want) = pin {
-        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let provider = std::sync::Arc::new(cyberbrain_llm::tls_provider());
         let config = rustls::ClientConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()
             .map_err(|e| err_for(ticket.purpose(), format!("TLS versions: {e}")))?
@@ -265,7 +265,7 @@ fn client(ticket: &EgressTicket, pin: Option<CertificatePin>) -> Result<reqwest:
         // verifier nothing consults. An empty root store makes that explicit: were a TLS
         // handshake ever attempted, it would fail rather than trust anything.
         let config = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
-            rustls::crypto::ring::default_provider(),
+            cyberbrain_llm::tls_provider(),
         ))
         .with_safe_default_protocol_versions()
         .map_err(|e| err_for(ticket.purpose(), format!("TLS versions: {e}")))?

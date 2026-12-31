@@ -67,6 +67,15 @@ impl LlmConfig {
     }
 }
 
+/// The one TLS provider of the program: ring. rustls deprecated it in 0.23.48 because it has no
+/// post-quantum key exchange; the alternative, aws-lc-rs, needs cmake and a C toolchain, which
+/// SPEC §15 keeps out of the tree. Every caller goes through here, so the day that changes
+/// there is one line to change.
+#[allow(deprecated)]
+pub fn tls_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 /// The one place in this crate that constructs an HTTP client.
 ///
 /// It takes the [`EgressGate`] rather than a bare purpose, and that is the whole point:
@@ -97,7 +106,7 @@ pub fn build_http_client(
 
     // reqwest with `rustls-no-provider` panics at build time without a provider. Ring was
     // chosen for the tree (no cmake, no aws-lc-sys); installing twice is harmless.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = tls_provider().install_default();
 
     let mut b = reqwest::Client::builder()
         // Never route through HTTP(S)_PROXY from the environment: a proxy is a host we

@@ -109,10 +109,16 @@ pub fn load_onnx_runtime(library: &Path) -> Result<()> {
             if !library.exists() {
                 return Err(format!("ONNX Runtime not found at {}", library.display()));
             }
-            ort::init_from(library)
+            // Microsoft's Windows builds of ONNX Runtime report usage events unless told not to
+            // (`with_telemetry`); nothing here reports anything.
+            let env = ort::init_from(library)
                 .map_err(|e| format!("ONNX Runtime did not load from {}: {e}", library.display()))?
-                .commit();
-            Ok(())
+                .with_telemetry(false)
+                .build()
+                .map_err(|e| format!("ONNX Runtime did not start: {e}"))?;
+            env.set_log_level(ort::logging::LogLevel::Error);
+            oar_ocr::core::inference::set_ort_environment(env)
+                .map_err(|e| format!("ONNX Runtime did not start: {e}"))
         })
         .clone()
         .map_err(failure)
@@ -135,8 +141,9 @@ pub fn model_files(dir: &Path, size: ModelSize) -> [PathBuf; 3] {
 }
 
 /// One PP-OCRv6 pipeline with the official detection thresholds (score 0.2, box 0.45, 0.4 for
-/// tiny, unclip 1.4, up to 3,000 candidates), the same values `OAROCRBuilder::pp_ocrv6` sets,
-/// but with model files from `dir` instead of names resolved through a download registry.
+/// tiny, unclip 1.4, up to 3,000 candidates), with model files from `dir` instead of names
+/// resolved through a download registry. Set here on purpose: from oar-ocr 0.12 its own
+/// `OAROCRBuilder::pp_ocrv6` uses the pipeline defaults 0.3, 0.6 and 1.5 instead.
 pub fn ocr_pipeline(dir: &Path, size: ModelSize, threads: usize) -> Result<OAROCR> {
     let [det, rec, dict] = model_files(dir, size);
     for p in [&det, &rec, &dict] {
@@ -148,7 +155,7 @@ pub fn ocr_pipeline(dir: &Path, size: ModelSize, threads: usize) -> Result<OAROC
             )));
         }
     }
-    let detection = oar_ocr::domain::tasks::TextDetectionConfig {
+    let detection = oar_ocr::predictors::TextDetectionConfig {
         score_threshold: 0.2,
         box_threshold: if size == ModelSize::Tiny { 0.4 } else { 0.45 },
         unclip_ratio: 1.4,
@@ -228,7 +235,7 @@ impl PdfSource {
                 Err(TryLockError::WouldBlock) => None,
             }) {
                 break ocr
-                    .predict(vec![image])
+                    .predict(std::slice::from_ref(&image))
                     .map_err(|e| failure(format!("recognition: {e}")))?;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));

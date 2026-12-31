@@ -1079,325 +1079,6 @@ fn token_hash(token: &str) -> String {
     blake3::hash(token.as_bytes()).to_hex().to_string()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_token_is_never_stored_in_the_clear() {
-        let s = HubStore::in_memory().unwrap();
-        let (_, token) = s.add_device("laptop", "2026-09-07T00:00:00Z").unwrap();
-        let stored: String = s
-            .conn
-            .query_row("SELECT token_hash FROM devices", [], |r| r.get(0))
-            .unwrap();
-        assert_ne!(stored, token);
-        assert_eq!(stored, token_hash(&token));
-        assert!(s.device_by_token(&token).unwrap().is_some());
-        assert!(s.device_by_token("cbh_wrong").unwrap().is_none());
-    }
-
-    #[test]
-    fn tokens_carry_256_random_bits() {
-        let s = HubStore::in_memory().unwrap();
-        let (_, a) = s.add_device("a", "2026-09-07T00:00:00Z").unwrap();
-        let (_, b) = s.add_device("b", "2026-09-07T00:00:00Z").unwrap();
-        for t in [&a, &b] {
-            let secret = t.strip_prefix("cbh_").unwrap();
-            assert_eq!(secret.len(), 64, "{t}");
-            assert!(secret.chars().all(|c| c.is_ascii_hexdigit()), "{t}");
-        }
-        assert_ne!(a, b);
-    }
-
-    #[test]
-    fn a_new_device_starts_at_genesis() {
-        let s = HubStore::in_memory().unwrap();
-        let (d, _) = s.add_device("laptop", "2026-09-07T00:00:00Z").unwrap();
-        assert_eq!(d.anchor, GENESIS);
-        assert_eq!(d.rows, 0);
-        assert!(d.is_active());
-    }
-
-    #[test]
-    fn revoking_keeps_the_device_and_its_rows() {
-        let s = HubStore::in_memory().unwrap();
-        let (d, token) = s.add_device("laptop", "2026-09-07T00:00:00Z").unwrap();
-        assert!(s.revoke(&d.id, "2026-09-08T00:00:00Z").unwrap());
-        let back = s.device_by_token(&token).unwrap().unwrap();
-        assert!(!back.is_active(), "a revoked device is still findable");
-        // Revoking twice is not an error, but it is not a second event either.
-        assert!(!s.revoke(&d.id, "2026-09-09T00:00:00Z").unwrap());
-    }
-
-    #[test]
-    fn the_record_refuses_to_be_edited() {
-        let mut s = HubStore::in_memory().unwrap();
-        let (d, _) = s.add_device("laptop", "2026-09-07T00:00:00Z").unwrap();
-        let event = AuditEvent {
-            ts: "2026-09-07T00:00:01Z".parse().unwrap(),
-            actor: "operator".into(),
-            action: "note.write".into(),
-            subject: "note:x".into(),
-            detail: serde_json::json!({"_chain": {"prev": "genesis", "hash": "abc", "at": "t"}}),
-        };
-        s.append(&d, &[event], "abc", Some("0.2.1"), "2026-09-07T00:00:02Z")
-            .unwrap();
-
-        let update = s
-            .conn
-            .execute("UPDATE entries SET action = 'note.forget'", [])
-            .unwrap_err()
-            .to_string();
-        assert!(update.contains("append-only"), "{update}");
-        let delete = s
-            .conn
-            .execute("DELETE FROM entries", [])
-            .unwrap_err()
-            .to_string();
-        assert!(delete.contains("append-only"), "{delete}");
-    }
-
-    fn rows(n: usize) -> Vec<AuditEvent> {
-        (1..=n)
-            .map(|i| AuditEvent {
-                ts: format!("2026-09-07T00:00:0{i}Z").parse().unwrap(),
-                actor: "operator".into(),
-                action: "note.write".into(),
-                subject: format!("note:{i}"),
-                detail: serde_json::json!({}),
-            })
-            .collect()
-    }
-
-    /// The window a purge opens admits the rows below it, for its own device, and nothing else.
-    #[test]
-    fn a_purge_window_lets_only_rows_below_it_go() {
-        let mut s = HubStore::in_memory().unwrap();
-        let (d, _) = s.add_device("laptop", "2026-09-07T00:00:00Z").unwrap();
-        let (other, _) = s.add_device("desk", "2026-09-07T00:00:00Z").unwrap();
-        s.append(&d, &rows(3), "a", None, "2026-09-07T00:00:04Z")
-            .unwrap();
-        s.append(&other, &rows(3), "b", None, "2026-09-07T00:00:04Z")
-            .unwrap();
-        s.conn
-            .execute(
-                "INSERT INTO purge_window (device, below_seq) VALUES (?, 2)",
-                params![d.id],
-            )
-            .unwrap();
-
-        let above = s
-            .conn
-            .execute(
-                "DELETE FROM entries WHERE device = ? AND seq >= 2",
-                params![d.id],
-            )
-            .unwrap_err()
-            .to_string();
-        assert!(above.contains("append-only"), "{above}");
-        let elsewhere = s
-            .conn
-            .execute(
-                "DELETE FROM entries WHERE device = ? AND seq < 2",
-                params![other.id],
-            )
-            .unwrap_err()
-            .to_string();
-        assert!(elsewhere.contains("append-only"), "{elsewhere}");
-        assert_eq!(
-            s.conn
-                .execute(
-                    "DELETE FROM entries WHERE device = ? AND seq < 2",
-                    params![d.id]
-                )
-                .unwrap(),
-            1
-        );
-    }
-
-    /// A hub created before purges existed has the unconditional trigger; opening it replaces
-    /// that once, and the replacement still refuses a delete outside a purge.
-    #[test]
-    fn a_hub_from_before_purges_gets_the_trigger_that_knows_them() {
-        let mut s = HubStore::in_memory().unwrap();
-        s.conn
-            .execute_batch(
-                "DROP TRIGGER entries_no_delete;
-                 CREATE TRIGGER entries_no_delete BEFORE DELETE ON entries
-                 BEGIN SELECT raise(ABORT, 'the hub record is append-only'); END;",
-            )
-            .unwrap();
-        s.upgrade_delete_trigger().unwrap();
-        let sql: String = s
-            .conn
-            .query_row(
-                "SELECT sql FROM sqlite_master WHERE name = 'entries_no_delete'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert!(sql.contains("purge_window"), "{sql}");
-
-        let (d, _) = s.add_device("laptop", "2026-09-07T00:00:00Z").unwrap();
-        s.append(&d, &rows(1), "a", None, "2026-09-07T00:00:02Z")
-            .unwrap();
-        let delete = s
-            .conn
-            .execute("DELETE FROM entries", [])
-            .unwrap_err()
-            .to_string();
-        assert!(delete.contains("append-only"), "{delete}");
-    }
-
-    /// A hub from before the sync count opens with the column added, and what it already
-    /// held is still delivered: once in full, and not again after that.
-    #[test]
-    fn a_hub_from_before_the_sync_count_keeps_delivering_what_it_held() {
-        let s = HubStore::in_memory().unwrap();
-        s.conn
-            .execute_batch(
-                "ALTER TABLE synced_notes DROP COLUMN sync_seq;
-                 ALTER TABLE erasures DROP COLUMN sync_seq;
-                 DROP TABLE sync_clock;",
-            )
-            .unwrap();
-        let (d, _) = s.add_device("laptop", "2026-09-07T00:00:00Z").unwrap();
-        s.conn
-            .execute(
-                "INSERT INTO synced_notes (id, bereich, name, ring, kind, updated, frontmatter,
-                     body, from_device, received_at)
-                 VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FAV', 'disposition', 'old', 2, 'knowledge',
-                     '2026-09-07T00:00:00Z', 'fm', 'text', ?1, '2026-09-07T00:00:00Z')",
-                params![d.id],
-            )
-            .unwrap();
-        s.migrate().unwrap();
-        assert_eq!(s.synced_notes_after("disposition", None).unwrap().len(), 1);
-        assert!(
-            s.synced_notes_after("disposition", Some(s.sync_clock().unwrap()))
-                .unwrap()
-                .is_empty()
-        );
-        s.write_synced_note(
-            "01ARZ3NDEKTSV4RRFFQ69G5FAW",
-            "disposition",
-            "new",
-            2,
-            "knowledge",
-            "2026-09-01T00:00:00Z",
-            "fm",
-            "text",
-            &d.id,
-            "2026-09-08T00:00:00Z",
-        )
-        .unwrap();
-        let after = s.synced_notes_after("disposition", Some(0)).unwrap();
-        assert_eq!(after.len(), 1);
-        assert_eq!(after[0].name, "new");
-    }
-
-    /// The CLI opens `hub.db` itself while the server runs, so two processes append to the
-    /// hub's chain. Reading the last hash and appending were two steps with nothing around
-    /// them, and two writers could both continue the same row: a fork the triggers then keep
-    /// for good. Two connections stand in for the two processes.
-    #[test]
-    fn two_writers_on_one_hub_keep_one_chain() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("hub.db");
-        HubStore::open(&path).unwrap();
-        let writers: Vec<_> = (0..4)
-            .map(|w| {
-                let path = path.clone();
-                std::thread::spawn(move || {
-                    let s = HubStore::open(&path).unwrap();
-                    for i in 0..100 {
-                        s.record(
-                            &format!("w{w}"),
-                            "test.event",
-                            serde_json::json!({ "i": i }),
-                            "2026-10-25T00:00:00Z",
-                        )
-                        .unwrap();
-                    }
-                })
-            })
-            .collect();
-        for w in writers {
-            w.join().expect("a writer failed");
-        }
-        let s = HubStore::open(&path).unwrap();
-        assert_eq!(s.verify_hub_chain().unwrap(), 400);
-    }
-
-    /// A chain that forked before appending was serialised cannot be repaired (the rows are
-    /// append-only), so `verify` has to say what it is: which row continues which, a second
-    /// time.
-    #[test]
-    fn a_forked_hub_chain_is_named_as_a_fork() {
-        let s = HubStore::in_memory().unwrap();
-        let first = s.record("a", "one", serde_json::json!({}), "t1").unwrap();
-        s.record("a", "two", serde_json::json!({}), "t2").unwrap();
-        // A hub from before the guard: no unique index, so the losing writer of a race could
-        // append a second row after `first`.
-        s.conn
-            .execute_batch("DROP INDEX hub_audit_one_successor")
-            .unwrap();
-        ix(s.conn.execute(
-            "INSERT INTO hub_audit (ts, actor, action, detail, prev, hash)
-             VALUES ('t2', 'b', 'other', '{}', ?1, 'whatever')",
-            params![first],
-        ))
-        .unwrap();
-        let err = s.verify_hub_chain().unwrap_err().to_string();
-        assert!(err.contains("forked"), "{err}");
-        assert!(err.contains("row 3") && err.contains("row 1"), "{err}");
-
-        // Such a hub still opens: the guard is left out where it cannot be built, and new
-        // rows go on after the newest one.
-        s.migrate().unwrap();
-        let index: i64 = s
-            .conn
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'hub_audit_one_successor'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(index, 0);
-        s.record("a", "three", serde_json::json!({}), "t3").unwrap();
-    }
-
-    #[test]
-    fn a_resolved_conflict_keeps_its_decision_and_drops_the_texts() {
-        let s = HubStore::in_memory().unwrap();
-        s.conn
-            .execute(
-                "INSERT INTO note_conflicts (id, bereich, name, held_updated, held_from_device,
-                     offered_updated, offered_from_device, offered_frontmatter, offered_body,
-                     detected_at)
-                 VALUES ('c1', 'dispo', 'tour', 't1', 'dev_a', 't2', 'dev_b', 'name: tour',
-                         'Die abgelehnte Fassung', 't3')",
-                [],
-            )
-            .unwrap();
-        assert!(
-            s.resolve_conflict("c1", false, "2026-09-07T00:00:05Z")
-                .unwrap()
-        );
-        let (body, front, resolution): (String, String, String) = s
-            .conn
-            .query_row(
-                "SELECT offered_body, offered_frontmatter, resolution FROM note_conflicts",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .unwrap();
-        assert_eq!((body.as_str(), front.as_str()), ("", ""));
-        assert_eq!(resolution, "held");
-    }
-}
-
 // ---------------------------------------------------------------------------------------
 // People, requests, and the hub's own chain (slice 7).
 
@@ -3550,5 +3231,324 @@ impl HubStore {
             }),
             now,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_token_is_never_stored_in_the_clear() {
+        let s = HubStore::in_memory().unwrap();
+        let (_, token) = s.add_device("laptop", "2026-09-07T00:00:00Z").unwrap();
+        let stored: String = s
+            .conn
+            .query_row("SELECT token_hash FROM devices", [], |r| r.get(0))
+            .unwrap();
+        assert_ne!(stored, token);
+        assert_eq!(stored, token_hash(&token));
+        assert!(s.device_by_token(&token).unwrap().is_some());
+        assert!(s.device_by_token("cbh_wrong").unwrap().is_none());
+    }
+
+    #[test]
+    fn tokens_carry_256_random_bits() {
+        let s = HubStore::in_memory().unwrap();
+        let (_, a) = s.add_device("a", "2026-09-07T00:00:00Z").unwrap();
+        let (_, b) = s.add_device("b", "2026-09-07T00:00:00Z").unwrap();
+        for t in [&a, &b] {
+            let secret = t.strip_prefix("cbh_").unwrap();
+            assert_eq!(secret.len(), 64, "{t}");
+            assert!(secret.chars().all(|c| c.is_ascii_hexdigit()), "{t}");
+        }
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn a_new_device_starts_at_genesis() {
+        let s = HubStore::in_memory().unwrap();
+        let (d, _) = s.add_device("laptop", "2026-09-07T00:00:00Z").unwrap();
+        assert_eq!(d.anchor, GENESIS);
+        assert_eq!(d.rows, 0);
+        assert!(d.is_active());
+    }
+
+    #[test]
+    fn revoking_keeps_the_device_and_its_rows() {
+        let s = HubStore::in_memory().unwrap();
+        let (d, token) = s.add_device("laptop", "2026-09-07T00:00:00Z").unwrap();
+        assert!(s.revoke(&d.id, "2026-09-08T00:00:00Z").unwrap());
+        let back = s.device_by_token(&token).unwrap().unwrap();
+        assert!(!back.is_active(), "a revoked device is still findable");
+        // Revoking twice is not an error, but it is not a second event either.
+        assert!(!s.revoke(&d.id, "2026-09-09T00:00:00Z").unwrap());
+    }
+
+    #[test]
+    fn the_record_refuses_to_be_edited() {
+        let mut s = HubStore::in_memory().unwrap();
+        let (d, _) = s.add_device("laptop", "2026-09-07T00:00:00Z").unwrap();
+        let event = AuditEvent {
+            ts: "2026-09-07T00:00:01Z".parse().unwrap(),
+            actor: "operator".into(),
+            action: "note.write".into(),
+            subject: "note:x".into(),
+            detail: serde_json::json!({"_chain": {"prev": "genesis", "hash": "abc", "at": "t"}}),
+        };
+        s.append(&d, &[event], "abc", Some("0.2.1"), "2026-09-07T00:00:02Z")
+            .unwrap();
+
+        let update = s
+            .conn
+            .execute("UPDATE entries SET action = 'note.forget'", [])
+            .unwrap_err()
+            .to_string();
+        assert!(update.contains("append-only"), "{update}");
+        let delete = s
+            .conn
+            .execute("DELETE FROM entries", [])
+            .unwrap_err()
+            .to_string();
+        assert!(delete.contains("append-only"), "{delete}");
+    }
+
+    fn rows(n: usize) -> Vec<AuditEvent> {
+        (1..=n)
+            .map(|i| AuditEvent {
+                ts: format!("2026-09-07T00:00:0{i}Z").parse().unwrap(),
+                actor: "operator".into(),
+                action: "note.write".into(),
+                subject: format!("note:{i}"),
+                detail: serde_json::json!({}),
+            })
+            .collect()
+    }
+
+    /// The window a purge opens admits the rows below it, for its own device, and nothing else.
+    #[test]
+    fn a_purge_window_lets_only_rows_below_it_go() {
+        let mut s = HubStore::in_memory().unwrap();
+        let (d, _) = s.add_device("laptop", "2026-09-07T00:00:00Z").unwrap();
+        let (other, _) = s.add_device("desk", "2026-09-07T00:00:00Z").unwrap();
+        s.append(&d, &rows(3), "a", None, "2026-09-07T00:00:04Z")
+            .unwrap();
+        s.append(&other, &rows(3), "b", None, "2026-09-07T00:00:04Z")
+            .unwrap();
+        s.conn
+            .execute(
+                "INSERT INTO purge_window (device, below_seq) VALUES (?, 2)",
+                params![d.id],
+            )
+            .unwrap();
+
+        let above = s
+            .conn
+            .execute(
+                "DELETE FROM entries WHERE device = ? AND seq >= 2",
+                params![d.id],
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(above.contains("append-only"), "{above}");
+        let elsewhere = s
+            .conn
+            .execute(
+                "DELETE FROM entries WHERE device = ? AND seq < 2",
+                params![other.id],
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(elsewhere.contains("append-only"), "{elsewhere}");
+        assert_eq!(
+            s.conn
+                .execute(
+                    "DELETE FROM entries WHERE device = ? AND seq < 2",
+                    params![d.id]
+                )
+                .unwrap(),
+            1
+        );
+    }
+
+    /// A hub created before purges existed has the unconditional trigger; opening it replaces
+    /// that once, and the replacement still refuses a delete outside a purge.
+    #[test]
+    fn a_hub_from_before_purges_gets_the_trigger_that_knows_them() {
+        let mut s = HubStore::in_memory().unwrap();
+        s.conn
+            .execute_batch(
+                "DROP TRIGGER entries_no_delete;
+                 CREATE TRIGGER entries_no_delete BEFORE DELETE ON entries
+                 BEGIN SELECT raise(ABORT, 'the hub record is append-only'); END;",
+            )
+            .unwrap();
+        s.upgrade_delete_trigger().unwrap();
+        let sql: String = s
+            .conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE name = 'entries_no_delete'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(sql.contains("purge_window"), "{sql}");
+
+        let (d, _) = s.add_device("laptop", "2026-09-07T00:00:00Z").unwrap();
+        s.append(&d, &rows(1), "a", None, "2026-09-07T00:00:02Z")
+            .unwrap();
+        let delete = s
+            .conn
+            .execute("DELETE FROM entries", [])
+            .unwrap_err()
+            .to_string();
+        assert!(delete.contains("append-only"), "{delete}");
+    }
+
+    /// A hub from before the sync count opens with the column added, and what it already
+    /// held is still delivered: once in full, and not again after that.
+    #[test]
+    fn a_hub_from_before_the_sync_count_keeps_delivering_what_it_held() {
+        let s = HubStore::in_memory().unwrap();
+        s.conn
+            .execute_batch(
+                "ALTER TABLE synced_notes DROP COLUMN sync_seq;
+                 ALTER TABLE erasures DROP COLUMN sync_seq;
+                 DROP TABLE sync_clock;",
+            )
+            .unwrap();
+        let (d, _) = s.add_device("laptop", "2026-09-07T00:00:00Z").unwrap();
+        s.conn
+            .execute(
+                "INSERT INTO synced_notes (id, bereich, name, ring, kind, updated, frontmatter,
+                     body, from_device, received_at)
+                 VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FAV', 'disposition', 'old', 2, 'knowledge',
+                     '2026-09-07T00:00:00Z', 'fm', 'text', ?1, '2026-09-07T00:00:00Z')",
+                params![d.id],
+            )
+            .unwrap();
+        s.migrate().unwrap();
+        assert_eq!(s.synced_notes_after("disposition", None).unwrap().len(), 1);
+        assert!(
+            s.synced_notes_after("disposition", Some(s.sync_clock().unwrap()))
+                .unwrap()
+                .is_empty()
+        );
+        s.write_synced_note(
+            "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+            "disposition",
+            "new",
+            2,
+            "knowledge",
+            "2026-09-01T00:00:00Z",
+            "fm",
+            "text",
+            &d.id,
+            "2026-09-08T00:00:00Z",
+        )
+        .unwrap();
+        let after = s.synced_notes_after("disposition", Some(0)).unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].name, "new");
+    }
+
+    /// The CLI opens `hub.db` itself while the server runs, so two processes append to the
+    /// hub's chain. Reading the last hash and appending were two steps with nothing around
+    /// them, and two writers could both continue the same row: a fork the triggers then keep
+    /// for good. Two connections stand in for the two processes.
+    #[test]
+    fn two_writers_on_one_hub_keep_one_chain() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hub.db");
+        HubStore::open(&path).unwrap();
+        let writers: Vec<_> = (0..4)
+            .map(|w| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    let s = HubStore::open(&path).unwrap();
+                    for i in 0..100 {
+                        s.record(
+                            &format!("w{w}"),
+                            "test.event",
+                            serde_json::json!({ "i": i }),
+                            "2026-10-25T00:00:00Z",
+                        )
+                        .unwrap();
+                    }
+                })
+            })
+            .collect();
+        for w in writers {
+            w.join().expect("a writer failed");
+        }
+        let s = HubStore::open(&path).unwrap();
+        assert_eq!(s.verify_hub_chain().unwrap(), 400);
+    }
+
+    /// A chain that forked before appending was serialised cannot be repaired (the rows are
+    /// append-only), so `verify` has to say what it is: which row continues which, a second
+    /// time.
+    #[test]
+    fn a_forked_hub_chain_is_named_as_a_fork() {
+        let s = HubStore::in_memory().unwrap();
+        let first = s.record("a", "one", serde_json::json!({}), "t1").unwrap();
+        s.record("a", "two", serde_json::json!({}), "t2").unwrap();
+        // A hub from before the guard: no unique index, so the losing writer of a race could
+        // append a second row after `first`.
+        s.conn
+            .execute_batch("DROP INDEX hub_audit_one_successor")
+            .unwrap();
+        ix(s.conn.execute(
+            "INSERT INTO hub_audit (ts, actor, action, detail, prev, hash)
+             VALUES ('t2', 'b', 'other', '{}', ?1, 'whatever')",
+            params![first],
+        ))
+        .unwrap();
+        let err = s.verify_hub_chain().unwrap_err().to_string();
+        assert!(err.contains("forked"), "{err}");
+        assert!(err.contains("row 3") && err.contains("row 1"), "{err}");
+
+        // Such a hub still opens: the guard is left out where it cannot be built, and new
+        // rows go on after the newest one.
+        s.migrate().unwrap();
+        let index: i64 = s
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'hub_audit_one_successor'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(index, 0);
+        s.record("a", "three", serde_json::json!({}), "t3").unwrap();
+    }
+
+    #[test]
+    fn a_resolved_conflict_keeps_its_decision_and_drops_the_texts() {
+        let s = HubStore::in_memory().unwrap();
+        s.conn
+            .execute(
+                "INSERT INTO note_conflicts (id, bereich, name, held_updated, held_from_device,
+                     offered_updated, offered_from_device, offered_frontmatter, offered_body,
+                     detected_at)
+                 VALUES ('c1', 'dispo', 'tour', 't1', 'dev_a', 't2', 'dev_b', 'name: tour',
+                         'Die abgelehnte Fassung', 't3')",
+                [],
+            )
+            .unwrap();
+        assert!(
+            s.resolve_conflict("c1", false, "2026-09-07T00:00:05Z")
+                .unwrap()
+        );
+        let (body, front, resolution): (String, String, String) = s
+            .conn
+            .query_row(
+                "SELECT offered_body, offered_frontmatter, resolution FROM note_conflicts",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((body.as_str(), front.as_str()), ("", ""));
+        assert_eq!(resolution, "held");
     }
 }
